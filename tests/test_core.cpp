@@ -565,17 +565,25 @@ int main(int argc, char** argv) {
             .write(reinterpret_cast<const char*>(r.archive.data()), std::streamsize(r.archive.size()));
         return 0;
     }
-    TestKnownFrame();
-    TestCodecs();
-    TestArchive();
-    TestSession();
-    TestSplit();
-    TestHealth();
-    TestV2();
-    TestSessionHealth();
-    TestMusic();
-    TestAssistant();
-    TestAssistantBackends();
+    std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash must not swallow the progress lines
+    using Fn = void (*)();
+    const std::pair<const char*, Fn> tests[] = {
+        {"TestKnownFrame", TestKnownFrame},
+        {"TestCodecs", TestCodecs},
+        {"TestArchive", TestArchive},
+        {"TestSession", TestSession},
+        {"TestSplit", TestSplit},
+        {"TestHealth", TestHealth},
+        {"TestV2", TestV2},
+        {"TestSessionHealth", TestSessionHealth},
+        {"TestMusic", TestMusic},
+        {"TestAssistant", TestAssistant},
+        {"TestAssistantBackends", TestAssistantBackends},
+    };
+    for (auto& t : tests) {
+        std::printf("%s\n", t.first);
+        t.second();
+    }
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }
