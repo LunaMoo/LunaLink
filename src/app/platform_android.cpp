@@ -172,6 +172,13 @@ void Speak(const std::string& text, const std::string& lang) {
     env->DeleteLocalRef(t);
     env->DeleteLocalRef(l);
 }
+void HoldMedia(bool on) {
+    JNIEnv* env = Env();
+    if (!env || !g_speech) return;
+    jmethodID m = env->GetStaticMethodID(g_speech, "hold", "(Z)V");
+    if (m) env->CallStaticVoidMethod(g_speech, m, static_cast<jboolean>(on));
+    if (env->ExceptionCheck()) env->ExceptionClear();
+}
 void PickDataFolder() { CallVoid(g_storage, "pick", "()V"); }
 void SyncDataFolder() { CallVoid(g_storage, "sync", "()V"); }
 void RemoveFromDataFolder(const std::string& rel) {

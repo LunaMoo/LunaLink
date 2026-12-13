@@ -228,6 +228,7 @@ void Companion::Handle(const Incoming& in) {
             if (std::chrono::steady_clock::now() > guardUntil_) playingBeforeAi_ = media_.state == music::Playing;
             guardUntil_ = std::chrono::steady_clock::now() + std::chrono::seconds(90);
             history_.clear();  // a new conversation on the watch
+            if (!playingBeforeAi_) platform::HoldMedia(true);
         } else if (ev == ai::Voice::Event::Started) {
             log_("assistant: listening");
         } else if (ev == ai::Voice::Event::Ended) {
@@ -322,7 +323,9 @@ void Companion::Answer(const Job& j) {
     send(ai::Answer, ai::None, answer);
     if (c.speakAnswers && !res.answer.empty()) {
         s_.Send(ai::AnswerAudio(res.answer));
-        platform::Speak(res.answer, c.speechLanguage);
+        platform::Speak(res.answer, c.speechLanguage);  // releases the media keys when the answer is over
+    } else {
+        platform::HoldMedia(false);
     }
     {
         std::lock_guard<std::mutex> l(m_);

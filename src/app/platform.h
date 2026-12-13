@@ -76,6 +76,8 @@ void RemoveFromDataFolder(const std::string& rel);  // after the app deleted one
 
 // Reads text aloud (the assistant's answers); lang "pl", "en"... or "" for the phone's language.
 void Speak(const std::string& text, const std::string& lang);
+// While the watch's assistant runs, take the phone's media keys so the watch cannot start the music app.
+void HoldMedia(bool on);
 
 // Blocking HTTPS for the assistant, from any thread but the UI's.
 assistant::HttpResponse Http(const assistant::HttpRequest& r);
