@@ -18,6 +18,7 @@ jclass g_ble = nullptr;       // global refs, looked up on the SDL thread (other
 jclass g_activity = nullptr;
 jclass g_media = nullptr;
 jclass g_net = nullptr;
+jclass g_hc = nullptr;
 std::atomic<bool> g_connected{false};
 std::atomic<bool> g_ready{false};  // Init done: callbacks may run
 std::atomic<int> g_mtu{23};
@@ -97,6 +98,7 @@ void Init(const Callbacks& cb) {
     g_activity = find("org/lunamoo/lunalink/LunaLinkActivity");
     g_media = find("org/lunamoo/lunalink/Media");
     g_net = find("org/lunamoo/lunalink/Net");
+    g_hc = find("org/lunamoo/lunalink/HealthConnect");
     g_ready = true;
 }
 
@@ -124,23 +126,33 @@ void SaveFile(const std::string& name, const Bytes& data) {
 }
 bool Mobile() { return true; }
 
-static bool MediaBool(const char* name) {
+static bool StaticBool(jclass cls, const char* name) {
     JNIEnv* env = Env();
-    if (!env || !g_media) return false;
-    jmethodID m = env->GetStaticMethodID(g_media, name, "()Z");
+    if (!env || !cls) return false;
+    jmethodID m = env->GetStaticMethodID(cls, name, "()Z");
     if (!m) {
         env->ExceptionClear();
         return false;
     }
-    jboolean r = env->CallStaticBooleanMethod(g_media, m);
+    jboolean r = env->CallStaticBooleanMethod(cls, m);
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
         return false;
     }
     return r;
 }
-bool MediaSupported() { return MediaBool("supported"); }
-bool HasMediaAccess() { return MediaBool("hasAccess"); }
+bool MediaSupported() { return StaticBool(g_media, "supported"); }
+bool HasMediaAccess() { return StaticBool(g_media, "hasAccess"); }
+bool HealthConnectAvailable() { return StaticBool(g_hc, "available"); }
+bool HealthConnectGranted() { return StaticBool(g_hc, "granted"); }
+void HealthConnectAsk() { CallVoid(g_hc, "ask", "()V"); }
+void HealthConnectWrite(const std::string& dayJson) {
+    JNIEnv* env = Env();
+    if (!env) return;
+    jstring s = env->NewStringUTF(dayJson.c_str());
+    CallVoid(g_hc, "write", "(Ljava/lang/String;)V", s);
+    env->DeleteLocalRef(s);
+}
 void AskMediaAccess() { CallVoid(g_media, "askAccess", "()V"); }
 void MediaRefresh() { CallVoid(g_media, "refresh", "()V"); }
 void MediaCommand(int key, int value) { CallVoid(g_media, "command", "(II)V", jint(key), jint(value)); }

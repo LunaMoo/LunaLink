@@ -13,6 +13,14 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- the assistant talks to Gemini / OpenAI / Claude -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Health Connect (Android 14+): LunaLink writes the watch's data there for Fit and other health apps -->
+    <uses-permission android:name="android.permission.health.WRITE_STEPS" />
+    <uses-permission android:name="android.permission.health.WRITE_DISTANCE" />
+    <uses-permission android:name="android.permission.health.WRITE_ACTIVE_CALORIES_BURNED" />
+    <uses-permission android:name="android.permission.health.WRITE_HEART_RATE" />
+    <uses-permission android:name="android.permission.health.WRITE_SLEEP" />
+    <uses-permission android:name="android.permission.health.WRITE_OXYGEN_SATURATION" />
+    <uses-permission android:name="android.permission.health.WRITE_HEART_RATE_VARIABILITY" />
 
     <application
         android:label="LunaLink"
@@ -32,6 +40,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Health Connect shows this when the user asks why LunaLink wants health permissions -->
+        <activity-alias
+            android:name="org.lunamoo.lunalink.HealthPermissionsRationale"
+            android:exported="true"
+            android:targetActivity="org.lunamoo.lunalink.LunaLinkActivity"
+            android:permission="android.permission.START_VIEW_PERMISSION_USAGE">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW_PERMISSION_USAGE" />
+                <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
+            </intent-filter>
+        </activity-alias>
 
     </application>
 </manifest>

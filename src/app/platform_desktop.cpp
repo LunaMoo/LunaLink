@@ -38,6 +38,10 @@ bool HasMediaAccess() { return false; }
 void AskMediaAccess() {}
 void MediaRefresh() {}
 void MediaCommand(int, int) {}
+bool HealthConnectAvailable() { return false; }
+bool HealthConnectGranted() { return false; }
+void HealthConnectAsk() {}
+void HealthConnectWrite(const std::string&) {}
 
 
 assistant::HttpResponse Http(const assistant::HttpRequest&) {

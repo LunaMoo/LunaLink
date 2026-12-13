@@ -16,6 +16,10 @@ struct Eq {
 using Table = std::unordered_map<const char*, const char*, Key, Eq>;
 
 const Table kPolish = {
+    {"Health Connect (for Fit and other health apps) needs Android 14 or newer.", "Health Connect (dla Fit i innych aplikacji zdrowotnych) wymaga Androida 14 lub nowszego."},
+    {"Connect to Health Connect", "Połącz z Health Connect"},
+    {"Send to Health Connect after each sync", "Wysyłaj do Health Connect po każdej synchronizacji"},
+    {"Send all days", "Wyślij wszystkie dni"},
     {"Groq API key", "Klucz API Groq"},
     {"Free, no card: console.groq.com, then API Keys.", "Za darmo, bez karty: console.groq.com, potem API Keys."},
     {"Groq speech to text", "Groq mowa na tekst"},

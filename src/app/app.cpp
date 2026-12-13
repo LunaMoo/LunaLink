@@ -66,6 +66,9 @@ struct State {
     nlohmann::json dayData;
 
     std::unique_ptr<Companion> companion;
+    std::atomic<bool> healthConnect{false};  // write to Health Connect after every sync
+    double hcChecked = -10;
+    bool hcAvailable = false, hcGranted = false;
 
     // faces kept on the phone (every face LunaLink installs): previews and "save to device"
     std::vector<std::string> library;
@@ -105,12 +108,14 @@ void LoadSettings() {
     auto j = nlohmann::json::parse(f, nullptr, false);
     if (j.is_discarded()) return;
     g.lastAddress = j.value("watch", "");
+    g.healthConnect = j.value("healthConnect", false);
     g.lastName = j.value("watchName", "");
     g.aiEdit = assistant::Config::FromJson(j.value("assistant", nlohmann::json::object()));
 }
 
 void SaveSettings() {
-    nlohmann::json j = {{"watch", g.lastAddress}, {"watchName", g.lastName}, {"assistant", g.aiEdit.ToJson()}};
+    nlohmann::json j = {{"watch", g.lastAddress}, {"watchName", g.lastName}, {"assistant", g.aiEdit.ToJson()},
+                        {"healthConnect", g.healthConnect.load()}};
     std::ofstream(SettingsPath()) << j.dump(2);
 }
 
@@ -189,6 +194,14 @@ void InstallFile(const std::string& name, Bytes data) {
 }
 
 
+// One stored day to Health Connect (Fit and other health apps read it there).
+void WriteHealthConnect(const std::string& date) {
+    nlohmann::json day = g.store->Load(date);
+    day.erase("raw");
+    day["date"] = date;
+    platform::HealthConnectWrite(day.dump());
+}
+
 // Everything a fresh connection needs: battery and firmware, the clock, faces, health data.
 void PostSync() {
     g.session->Post(T("Syncing with the watch"), [](WatchSession& s) {
@@ -203,11 +216,16 @@ void PostSync() {
             Log(std::string("time: ") + e.what());
         }
         s.ListFaces();
-        s.SyncHealth([](const health::Reply& r) {
+        auto days = std::make_shared<std::vector<std::string>>();
+        s.SyncHealth([days](const health::Reply& r) {
             g.store->Put(r);
             g.healthVersion++;
+            std::string d = health::DateOf(r);
+            if (!d.empty() && std::find(days->begin(), days->end(), d) == days->end()) days->push_back(d);
         });
         g.healthVersion++;
+        if (g.healthConnect && platform::HealthConnectGranted())
+            for (auto& d : *days) WriteHealthConnect(d);
     });
 }
 
@@ -468,6 +486,32 @@ void DrawHealth() {
     if (!st.lastSync.empty()) {
         ImGui::SameLine();
         ImGui::TextDisabled("%s %s", T("Last sync:"), st.lastSync.c_str());
+    }
+    if (platform::Mobile()) {  // Health Connect
+        double t = ImGui::GetTime();
+        if (t - g.hcChecked > 2) {
+            g.hcChecked = t;
+            g.hcAvailable = platform::HealthConnectAvailable();
+            g.hcGranted = g.hcAvailable && platform::HealthConnectGranted();
+        }
+        if (!g.hcAvailable) {
+            ImGui::TextDisabled("%s", T("Health Connect (for Fit and other health apps) needs Android 14 or newer."));
+        } else if (!g.hcGranted) {
+            if (ImGui::Button(T("Connect to Health Connect"))) {
+                platform::HealthConnectAsk();
+                g.healthConnect = true;
+                SaveSettings();
+            }
+        } else {
+            bool on = g.healthConnect;
+            if (ImGui::Checkbox(T("Send to Health Connect after each sync"), &on)) {
+                g.healthConnect = on;
+                SaveSettings();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button(T("Send all days")))
+                for (auto& d : g.store->Days()) WriteHealthConnect(d);
+        }
     }
     if (g.days.empty()) {
         ImGui::TextWrapped("%s", T("No health data yet. Connect the watch: it syncs on every connection."));

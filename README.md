@@ -13,6 +13,8 @@ built from captures of realme Link's own traffic and confirmed on a real watch b
 - On every connection: battery and firmware, the phone's time and time zone, faces, health sync
 - Health, kept on the phone per day: steps, distance and kcal (15-minute bars), heart rate through the day,
   sleep (stages, fell asleep / woke up), blood oxygen, stress, HRV, noise
+- Health Connect (Android 14+): steps, distance, calories, sleep stages, heart rate, SpO₂ and HRV go where Fit and
+  other health apps read them
 - Music: what the phone plays shows on the watch; the watch's previous / next / play / pause / volume control the phone
   (needs notification access)
 - Camera: the watch's camera shutter works with the phone's own camera app (the watch only sends it once the phone says

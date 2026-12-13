@@ -55,6 +55,12 @@ void AskMediaAccess();  // opens the system screen
 void MediaRefresh();    // a fresh Callbacks::onMedia soon
 void MediaCommand(int key, int value);  // 1 play, 2 pause, 3 stop, 4 previous, 5 next, 15 volume (value: percent)
 
+// Health Connect (Android 14+): where Fit and other health apps read the watch's data.
+bool HealthConnectAvailable();
+bool HealthConnectGranted();
+void HealthConnectAsk();
+void HealthConnectWrite(const std::string& dayJson);  // one day of the health store plus "date"
+
 // Blocking HTTPS for the assistant, from any thread but the UI's.
 assistant::HttpResponse Http(const assistant::HttpRequest& r);
 
