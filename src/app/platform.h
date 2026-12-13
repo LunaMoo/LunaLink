@@ -74,6 +74,9 @@ void PickDataFolder();
 void SyncDataFolder();                      // after the app changed its files
 void RemoveFromDataFolder(const std::string& rel);  // after the app deleted one (path inside DataDir)
 
+// Reads text aloud (the assistant's answers); lang "pl", "en"... or "" for the phone's language.
+void Speak(const std::string& text, const std::string& lang);
+
 // Blocking HTTPS for the assistant, from any thread but the UI's.
 assistant::HttpResponse Http(const assistant::HttpRequest& r);
 

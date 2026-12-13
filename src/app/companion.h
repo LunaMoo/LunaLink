@@ -1,6 +1,7 @@
 // What runs while the watch is connected, apart from the screens: the phone's music on the watch,
 // the watch's music buttons, and the voice assistant. Has its own threads; any thread may call in.
 #pragma once
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -78,6 +79,10 @@ private:
     std::deque<Job> jobs_;
     bool thinking_ = false;
     bool configUpdated_ = false;
+    // The watch resumes the phone's player when its assistant closes (as with realme Link). When nothing played
+    // before the assistant opened, playback that starts in this window is paused again.
+    bool playingBeforeAi_ = false;
+    std::chrono::steady_clock::time_point guardUntil_{};
     std::condition_variable aiCv_;
 
     std::thread loop_, ai_;

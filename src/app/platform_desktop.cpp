@@ -39,6 +39,7 @@ void AskMediaAccess() {}
 void MediaRefresh() {}
 void MediaCommand(int, int) {}
 void EditText(int, const std::string&, const std::string&, int, const std::string&, const std::string&) {}
+void Speak(const std::string&, const std::string&) {}
 std::string DataFolder() { return ""; }
 void PickDataFolder() {}
 void SyncDataFolder() {}

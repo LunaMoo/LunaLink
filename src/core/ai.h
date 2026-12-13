@@ -57,6 +57,10 @@ private:
     std::vector<int16_t> pcm_;
 };
 
+// "06 70 00 <seconds> 00": sent after an answer, with roughly how long reading it aloud takes (realme Link's
+// values match its answers' length at about 12 characters a second).
+Bytes AnswerAudio(const std::string& answer);
+
 // 16-bit mono WAV file bytes.
 Bytes Wav(const std::vector<int16_t>& pcm, int rate = 16000);
 

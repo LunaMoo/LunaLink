@@ -23,7 +23,7 @@ json Config::ToJson() const {
             {"openaiModel", openaiModel},      {"openaiSpeechModel", openaiSpeechModel},
             {"claudeModel", claudeModel},      {"instructions", instructions},   {"groqKey", groqKey},
             {"groqModel", groqModel},          {"groqSpeechModel", groqSpeechModel},
-            {"speechLanguage", speechLanguage}};
+            {"speechLanguage", speechLanguage}, {"speakAnswers", speakAnswers}};
 }
 
 Config Config::FromJson(const json& j) {
@@ -47,6 +47,7 @@ Config Config::FromJson(const json& j) {
     c.groqModel = j.value("groqModel", c.groqModel);
     c.groqSpeechModel = j.value("groqSpeechModel", c.groqSpeechModel);
     c.speechLanguage = j.value("speechLanguage", c.speechLanguage);
+    c.speakAnswers = j.value("speakAnswers", c.speakAnswers);
     if (c.groqModel == "llama-3.3-70b-versatile") c.groqModel = Config().groqModel;  // gone from Groq
     return c;
 }

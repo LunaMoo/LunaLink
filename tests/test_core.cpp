@@ -431,6 +431,8 @@ static void TestAssistant() {
                                        "4A 61 73 6E 65 2C 20 63 7A 65 67 6F 20 73 7A 75 6B 61 73 7A 3F 20 50 6F 64 61 6A 20 6D 69 20 70 72 "
                                        "6F 73 7A C4 99 20 77 69 C4 99 63 65 6A 20 73 7A 63 7A 65 67 C3 B3 C5 82 C3 B3 77 2E CE 97"));
     auto longA = ai::TextPayloads(ai::Answer, ai::None, std::string(400, 'x'));
+    CHECK(ai::AnswerAudio("Jasne, czego szukasz? Podaj mi prosz\xC4\x99 wi\xC4\x99" "cej szczeg\xC3\xB3\xC5\x82\xC3\xB3w.") ==
+          FromHex("06 70 00 05 00"));
     CHECK(longA.size() == 3 && longA[2][3] == 3 && longA[2][4] == 3 && GetU16LE(&longA[2][5]) == 40);
 
     // a 1 kHz tone, encoded the way the watch does (mSBC), sent 4 frames a packet, one packet lost

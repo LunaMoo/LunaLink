@@ -879,6 +879,7 @@ void DrawAssistant() {
         field("Groq", c.groqModel);
         field(T("Groq speech to text"), c.groqSpeechModel);
         field(T("Spoken language (pl, en...; empty: detect)"), c.speechLanguage);
+        ImGui::Checkbox(T("Read answers aloud"), &c.speakAnswers);
         ImGui::TextUnformatted(T("Extra instructions for the assistant"));
         TextField("##instr", T("Extra instructions for the assistant"), c.instructions, 2);
     }

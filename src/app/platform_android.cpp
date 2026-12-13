@@ -20,6 +20,7 @@ jclass g_media = nullptr;
 jclass g_net = nullptr;
 jclass g_hc = nullptr;
 jclass g_storage = nullptr;
+jclass g_speech = nullptr;
 std::atomic<bool> g_connected{false};
 std::atomic<bool> g_ready{false};  // Init done: callbacks may run
 std::atomic<int> g_mtu{23};
@@ -101,6 +102,7 @@ void Init(const Callbacks& cb) {
     g_net = find("org/lunamoo/lunalink/Net");
     g_hc = find("org/lunamoo/lunalink/HealthConnect");
     g_storage = find("org/lunamoo/lunalink/Storage");
+    g_speech = find("org/lunamoo/lunalink/Speech");
     g_ready = true;
 }
 
@@ -161,6 +163,14 @@ std::string DataFolder() {
     std::string r = Str(env, s);
     if (s) env->DeleteLocalRef(s);
     return r;
+}
+void Speak(const std::string& text, const std::string& lang) {
+    JNIEnv* env = Env();
+    if (!env) return;
+    jstring t = env->NewStringUTF(text.c_str()), l = env->NewStringUTF(lang.c_str());
+    CallVoid(g_speech, "speak", "(Ljava/lang/String;Ljava/lang/String;)V", t, l);
+    env->DeleteLocalRef(t);
+    env->DeleteLocalRef(l);
 }
 void PickDataFolder() { CallVoid(g_storage, "pick", "()V"); }
 void SyncDataFolder() { CallVoid(g_storage, "sync", "()V"); }

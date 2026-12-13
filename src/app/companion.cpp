@@ -138,6 +138,15 @@ void Companion::Loop() {
 }
 
 void Companion::SendMusic(const platform::Media& m) {
+    bool guard;
+    {
+        std::lock_guard<std::mutex> l(m_);
+        guard = !playingBeforeAi_ && std::chrono::steady_clock::now() < guardUntil_;
+    }
+    if (guard && m.state == music::Playing) {
+        log_("assistant: the watch started the music player; pausing it");
+        platform::MediaCommand(2, 0);
+    }
     if (!t_.Connected()) return;
     bool active = m.state == music::Playing || m.state == music::Paused;
     if (active && !musicOn_) {
@@ -195,6 +204,8 @@ void Companion::Handle(const Incoming& in) {
         if (ev == ai::Voice::Event::Opened) {
             log_("assistant: opened on the watch");
             std::lock_guard<std::mutex> l(m_);
+            if (std::chrono::steady_clock::now() > guardUntil_) playingBeforeAi_ = media_.state == music::Playing;
+            guardUntil_ = std::chrono::steady_clock::now() + std::chrono::seconds(90);
             history_.clear();  // a new conversation on the watch
         } else if (ev == ai::Voice::Event::Started) {
             log_("assistant: listening");
@@ -286,7 +297,16 @@ void Companion::Answer(const Job& j) {
         send(ai::Question, ai::Final, res.question);
         send(ai::Question, ai::Done, res.question);
     }
-    send(ai::Answer, ai::None, res.answer.empty() ? "LunaLink: " + res.error : res.answer);
+    std::string answer = res.answer.empty() ? "LunaLink: " + res.error : res.answer;
+    send(ai::Answer, ai::None, answer);
+    if (c.speakAnswers && !res.answer.empty()) {
+        s_.Send(ai::AnswerAudio(res.answer));
+        platform::Speak(res.answer, c.speechLanguage);
+    }
+    {
+        std::lock_guard<std::mutex> l(m_);
+        guardUntil_ = std::chrono::steady_clock::now() + std::chrono::seconds(20);  // the watch resumes music after this
+    }
 }
 
 }  // namespace ll

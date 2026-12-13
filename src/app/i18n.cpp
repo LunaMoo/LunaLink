@@ -16,6 +16,7 @@ struct Eq {
 using Table = std::unordered_map<const char*, const char*, Key, Eq>;
 
 const Table kPolish = {
+    {"Read answers aloud", "Czytaj odpowiedzi na głos"},
     {"Data folder", "Folder danych"},
     {"Settings, health data and faces are also copied to a folder you pick. It stays when LunaLink is uninstalled: pick it again after reinstalling and everything comes back.", "Ustawienia, dane zdrowotne i tarcze są też kopiowane do wybranego folderu. Zostaje po odinstalowaniu LunaLink: po ponownej instalacji wybierz go znowu, a wszystko wróci."},
     {"Folder:", "Folder:"},

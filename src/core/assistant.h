@@ -28,7 +28,8 @@ struct Config {
     std::string groqModel = "openai/gpt-oss-120b";
     std::string groqSpeechModel = "whisper-large-v3-turbo";
     std::string instructions;  // the user's own additions to the system prompt
-    std::string speechLanguage = "pl";  // ISO 639-1 hint for speech to text; empty: detect
+    std::string speechLanguage = "pl";
+    bool speakAnswers = true;  // read answers aloud (the watch's speaker over Bluetooth audio)  // ISO 639-1 hint for speech to text; empty: detect
     nlohmann::json ToJson() const;
     static Config FromJson(const nlohmann::json& j);
 };

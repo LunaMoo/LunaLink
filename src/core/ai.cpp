@@ -96,6 +96,14 @@ Voice::Event Voice::OnMessage(const Bytes& r, std::vector<Bytes>& replies) {
     }
 }
 
+Bytes AnswerAudio(const std::string& answer) {
+    size_t chars = 0;
+    for (unsigned char ch : answer)
+        if ((ch & 0xC0) != 0x80) chars++;
+    int s = int((chars + 6) / 12);
+    return {0x06, 0x70, 0x00, uint8_t(std::clamp(s, 1, 255)), 0x00};
+}
+
 Bytes Wav(const std::vector<int16_t>& pcm, int rate) {
     Bytes b;
     auto tag = [&](const char* s) { b.insert(b.end(), s, s + 4); };
