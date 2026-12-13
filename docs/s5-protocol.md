@@ -44,8 +44,11 @@ stress and HRV (values match what realme Link printed).
   Previous / next / volume seen in the 2026-12-13 log; play / pause follow the same numbering (realme events 551-555).
 - The same `07 01` message carries IDO's other controls (key = event number - 550): `06` shutter, `07` burst,
   `08` / `09` volume up / down, `0A` open the phone camera, `0B` close it, `0C` answer call, `0D` reject call.
-  Not yet seen from the S5: none of the realme Link logs so far contains a camera press, so LunaLink logs every
-  `07 01` it does not know. The phone tells the watch its camera is ready with `06 02 00 00 00 00` (`06 02 01` closed).
+  The phone tells the watch its camera is ready with `06 02 00 00 00 00` (`06 02 01` closed).
+- **Camera on the S5 (confirmed 2026-12-13):** the shutter does not use this protocol at all. The watch is also paired
+  as a classic Bluetooth input device ("realme Watch S5 BT", profile "input device") and presses
+  `KEYCODE_VOLUME_UP`, which any camera app in front takes as its shutter. realme Link never sends `06 02` in the
+  captured logs; after LunaLink sent it, the shutter also worked in the phone's own camera app.
 - v3 `0x4001`: list of music files stored on the watch (`10 00 00 00` count, `10 02 01 00` items).
 
 ## Voice assistant (built: `src/core/ai.h`, `src/core/assistant.h`)
