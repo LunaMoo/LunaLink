@@ -58,6 +58,14 @@ void Companion::OnConnected() {
     cv_.notify_one();
 }
 
+void Companion::OnCamera(bool open) {
+    {
+        std::lock_guard<std::mutex> l(m_);
+        items_.emplace_back(Camera{open});
+    }
+    cv_.notify_one();
+}
+
 void Companion::SetAssistant(const assistant::Config& c) {
     std::lock_guard<std::mutex> l(m_);
     config_ = c;
@@ -111,10 +119,15 @@ void Companion::Loop() {
         if (have) {
             if (auto* in = std::get_if<Incoming>(&item)) Handle(*in);
             else if (auto* m = std::get_if<platform::Media>(&item)) SendMusic(*m);
-            else {  // a fresh connection: the watch knows nothing yet
+            else if (auto* c = std::get_if<Camera>(&item)) {
+                cameraOpen_ = c->open;
+                s_.Send(music::CameraReady(c->open));  // the watch shows (or drops) its shutter
+                log_(c->open ? "camera ready" : "camera closed");
+            } else {  // a fresh connection: the watch knows nothing yet
                 musicOn_ = false;
                 lastMusic_.clear();
                 platform::MediaRefresh();
+                if (cameraOpen_) s_.Send(music::CameraReady(true));
             }
         }
         // like realme Link: the position again every 5 s while something plays
@@ -167,8 +180,32 @@ void Companion::Handle(const Incoming& in) {
     }
     const Bytes& r = in.raw;
     if (auto e = music::ParseEvent(r)) {
-        static const int keys[] = {1, 2, 3, 4, 5, 15};
-        platform::MediaCommand(keys[int(e->key)], e->volumePercent);
+        using K = music::Key;
+        switch (e->key) {
+            case K::Play: platform::MediaCommand(1, 0); break;
+            case K::Pause: platform::MediaCommand(2, 0); break;
+            case K::Stop: platform::MediaCommand(3, 0); break;
+            case K::Previous: platform::MediaCommand(4, 0); break;
+            case K::Next: platform::MediaCommand(5, 0); break;
+            case K::Volume: platform::MediaCommand(15, e->volumePercent); break;
+            case K::OpenCamera:
+                log_("watch: open the camera");
+                platform::CameraOpen();
+                break;
+            case K::CloseCamera:
+                log_("watch: close the camera");
+                platform::CameraClose();
+                break;
+            case K::Shutter:
+                log_("watch: shutter");
+                if (!cameraOpen_) platform::CameraOpen();  // first press opens it, the next one shoots
+                else platform::CameraShoot(1);
+                break;
+            case K::Burst:
+                if (cameraOpen_) platform::CameraShoot(3);
+                break;
+            default: log_("watch: " + Hex(r, 4)); break;  // volume keys, calls: not handled yet
+        }
         return;
     }
     if (r.size() >= 2 && (r[0] == 0x11 || (r[0] == 0x07 && (r[1] == 0x70 || r[1] == 0x71)))) {

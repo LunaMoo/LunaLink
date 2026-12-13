@@ -16,6 +16,9 @@ struct Eq {
 using Table = std::unordered_map<const char*, const char*, Key, Eq>;
 
 const Table kPolish = {
+    {"Camera", "Aparat"},
+    {"Open the camera", "Otwórz aparat"},
+    {"The watch's camera button opens this camera; its shutter takes photos into DCIM/LunaLink.", "Przycisk aparatu na zegarku otwiera ten aparat, a jego spust robi zdjęcia do DCIM/LunaLink."},
     {"Allow access", "Zezwól na dostęp"},
     {"Answers", "Odpowiada"},
     {"Ask", "Zapytaj"},

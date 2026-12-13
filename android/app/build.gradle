@@ -83,3 +83,12 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+dependencies {
+    // camera screen for the watch's camera remote
+    def camerax = "1.4.2"
+    implementation "androidx.camera:camera-camera2:$camerax"
+    implementation "androidx.camera:camera-lifecycle:$camerax"
+    implementation "androidx.camera:camera-view:$camerax"
+    implementation "androidx.activity:activity:1.9.3"
+}

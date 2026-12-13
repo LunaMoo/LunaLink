@@ -412,6 +412,11 @@ static void TestMusic() {
     CHECK(vol && vol->key == music::Key::Volume && vol->volumePercent == 100);
     CHECK(music::ParseEvent(FromHex("07 01 04"))->key == music::Key::Previous);
     CHECK(!music::ParseEvent(FromHex("07 40 5A")));
+    CHECK(music::ParseEvent(FromHex("07 01 06"))->key == music::Key::Shutter);
+    CHECK(music::ParseEvent(FromHex("07 01 0A"))->key == music::Key::OpenCamera);
+    CHECK(music::ParseEvent(FromHex("07 01 0B"))->key == music::Key::CloseCamera);
+    CHECK(!music::ParseEvent(FromHex("07 01 1F")));
+    CHECK(music::CameraReady(true) == FromHex("06 02 00 00 00 00"));
 }
 
 // ---- assistant: text frames realme Link sent (2026-12-13 19:07) and a voice recording through mSBC

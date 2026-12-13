@@ -13,6 +13,10 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- the assistant talks to Gemini / OpenAI / Claude -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- the watch's camera remote: LunaLink's own camera screen, photos into DCIM/LunaLink -->
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
 
     <application
         android:label="LunaLink"
@@ -32,6 +36,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name="org.lunamoo.lunalink.CameraActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
 
         <!-- notification access: music sessions of other apps (and later, notifications for the watch) -->
         <service
