@@ -16,6 +16,7 @@ struct Eq {
 using Table = std::unordered_map<const char*, const char*, Key, Eq>;
 
 const Table kPolish = {
+    {"Spoken language (pl, en...; empty: detect)", "Język mowy (pl, en...; puste: wykrywaj)"},
     {"Health Connect (for Fit and other health apps) needs Android 14 or newer.", "Health Connect (dla Fit i innych aplikacji zdrowotnych) wymaga Androida 14 lub nowszego."},
     {"Connect to Health Connect", "Połącz z Health Connect"},
     {"Send to Health Connect after each sync", "Wysyłaj do Health Connect po każdej synchronizacji"},

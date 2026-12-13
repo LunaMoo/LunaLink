@@ -25,9 +25,10 @@ struct Config {
     std::string openaiModel = "gpt-5.4-mini";
     std::string openaiSpeechModel = "gpt-4o-mini-transcribe";
     std::string claudeModel = "claude-haiku-5-5";
-    std::string groqModel = "llama-3.3-70b-versatile";
+    std::string groqModel = "openai/gpt-oss-120b";
     std::string groqSpeechModel = "whisper-large-v3-turbo";
     std::string instructions;  // the user's own additions to the system prompt
+    std::string speechLanguage = "pl";  // ISO 639-1 hint for speech to text; empty: detect
     nlohmann::json ToJson() const;
     static Config FromJson(const nlohmann::json& j);
 };
@@ -36,6 +37,7 @@ struct HttpRequest {
     std::string url;
     std::vector<std::pair<std::string, std::string>> headers;
     Bytes body;
+    bool get = false;  // GET (no body) instead of POST
 };
 struct HttpResponse {
     int status = 0;  // 0: no connection
@@ -50,6 +52,7 @@ struct Turn {
 
 struct Result {
     std::string question, answer, error;
+    std::string newModel;  // the configured model was gone and this one answered instead: keep it
 };
 
 class Assistant {
@@ -71,6 +74,8 @@ HttpRequest OpenAITranscription(const Config& c, const Bytes& wav, Provider p = 
 HttpRequest OpenAIChat(const Config& c, const std::string& question, const std::vector<Turn>& history, const std::string& system,
                        Provider p = Provider::OpenAI);
 HttpRequest ClaudeMessages(const Config& c, const std::string& question, const std::vector<Turn>& history, const std::string& system);
+// Picks a chat model from an OpenAI-style GET /models reply (for when the configured one was retired).
+std::string PickChatModel(const Bytes& modelsReply);
 // Text out of a provider's reply; empty with error set when it failed.
 std::string ReplyText(Provider p, const HttpResponse& r, std::string& error);
 // Plain text for a small screen: no markdown marks, collapsed blank lines.

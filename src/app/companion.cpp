@@ -73,6 +73,13 @@ std::vector<ConversationLine> Companion::Conversation() const {
     return conversation_;
 }
 
+std::optional<assistant::Config> Companion::TakeConfigUpdate() {
+    std::lock_guard<std::mutex> l(m_);
+    if (!configUpdated_) return std::nullopt;
+    configUpdated_ = false;
+    return config_;
+}
+
 bool Companion::Thinking() const {
     std::lock_guard<std::mutex> l(m_);
     return thinking_;
@@ -186,8 +193,11 @@ void Companion::Handle(const Incoming& in) {
         auto ev = voice_.OnMessage(r, replies);
         for (auto& b : replies) s_.Send(b);
         if (ev == ai::Voice::Event::Opened) {
+            log_("assistant: opened on the watch");
             std::lock_guard<std::mutex> l(m_);
             history_.clear();  // a new conversation on the watch
+        } else if (ev == ai::Voice::Event::Started) {
+            log_("assistant: listening");
         } else if (ev == ai::Voice::Event::Ended) {
             char b[96];
             std::snprintf(b, sizeof b, "assistant: %.1f s of speech, %d packets lost", voice_.Pcm().size() / 16000.0,
@@ -254,8 +264,13 @@ void Companion::Answer(const Job& j) {
         res = j.fromWatch ? a.Ask(c, j.wav, history, platform::Http, now) : a.AskText(c, j.text, history, platform::Http, now);
     }
     log_("assistant: \"" + res.question + "\" -> " + (res.answer.empty() ? "error: " + res.error : "\"" + res.answer + "\""));
+    if (!res.newModel.empty()) log_("assistant: the model was retired, now using " + res.newModel);
     {
         std::lock_guard<std::mutex> l(m_);
+        if (!res.newModel.empty()) {
+            (c.answer == assistant::Provider::Groq ? config_.groqModel : config_.openaiModel) = res.newModel;
+            configUpdated_ = true;
+        }
         history_ = history;
         conversation_.push_back({LocalTime("%H:%M"), res.question, res.answer, res.error});
         if (conversation_.size() > 30) conversation_.erase(conversation_.begin());

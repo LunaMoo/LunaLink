@@ -22,7 +22,8 @@ json Config::ToJson() const {
             {"openaiKey", openaiKey},          {"claudeKey", claudeKey},         {"geminiModel", geminiModel},
             {"openaiModel", openaiModel},      {"openaiSpeechModel", openaiSpeechModel},
             {"claudeModel", claudeModel},      {"instructions", instructions},   {"groqKey", groqKey},
-            {"groqModel", groqModel},          {"groqSpeechModel", groqSpeechModel}};
+            {"groqModel", groqModel},          {"groqSpeechModel", groqSpeechModel},
+            {"speechLanguage", speechLanguage}};
 }
 
 Config Config::FromJson(const json& j) {
@@ -45,6 +46,8 @@ Config Config::FromJson(const json& j) {
     c.groqKey = j.value("groqKey", c.groqKey);
     c.groqModel = j.value("groqModel", c.groqModel);
     c.groqSpeechModel = j.value("groqSpeechModel", c.groqSpeechModel);
+    c.speechLanguage = j.value("speechLanguage", c.speechLanguage);
+    if (c.groqModel == "llama-3.3-70b-versatile") c.groqModel = Config().groqModel;  // gone from Groq
     return c;
 }
 
@@ -113,10 +116,14 @@ static const std::string& CompatKey(const Config& c, Provider p) { return p == P
 
 HttpRequest OpenAITranscription(const Config& c, const Bytes& wav, Provider p) {
     const std::string b = "----LunaLinkBoundary7d1f";
-    std::string head = "--" + b + "\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n" +
-                       (p == Provider::Groq ? c.groqSpeechModel : c.openaiSpeechModel) + "\r\n" +
-                       "--" + b + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n" +
-                       "Content-Type: audio/wav\r\n\r\n";
+    std::string model = p == Provider::Groq ? c.groqSpeechModel : c.openaiSpeechModel;
+    auto field = [&](const char* name, const std::string& v) {
+        return "--" + b + "\r\nContent-Disposition: form-data; name=\"" + name + "\"\r\n\r\n" + v + "\r\n";
+    };
+    std::string head = field("model", model);
+    if (!c.speechLanguage.empty()) head += field("language", c.speechLanguage);
+    head += "--" + b + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n" +
+            "Content-Type: audio/wav\r\n\r\n";
     std::string tail = "\r\n--" + b + "--\r\n";
     HttpRequest r;
     r.url = CompatBase(p) + "/audio/transcriptions";
@@ -205,7 +212,28 @@ std::string ForWatch(const std::string& s) {
     return a == std::string::npos ? std::string() : t.substr(a, b - a + 1);
 }
 
-static Result Answer(const Config& c, Result res, std::vector<Turn>& history, const Http& http, const std::string& system) {
+std::string PickChatModel(const Bytes& reply) {
+    json j = json::parse(reply.begin(), reply.end(), nullptr, false);
+    if (!j.is_object() || !j.contains("data") || !j["data"].is_array()) return {};
+    std::vector<std::string> ids;
+    for (auto& m : j["data"])
+        if (m.is_object() && m.contains("id") && m["id"].is_string() && m.value("active", true)) ids.push_back(m["id"]);
+    auto bad = [](const std::string& id) {
+        for (const char* w : {"whisper", "tts", "guard", "embed", "playai", "orpheus", "moderation", "transcribe", "audio",
+                              "image", "vision", "dall", "realtime", "search", "compound", "safeguard"})
+            if (id.find(w) != std::string::npos) return true;
+        return false;
+    };
+    for (const char* want : {"gpt-oss-120b", "gpt-5", "llama-4-maverick", "70b", "llama-4", "qwen", "gpt-oss", "mini"})
+        for (auto& id : ids)
+            if (!bad(id) && id.find(want) != std::string::npos) return id;
+    for (auto& id : ids)
+        if (!bad(id)) return id;
+    return {};
+}
+
+static Result Answer(const Config& c0, Result res, std::vector<Turn>& history, const Http& http, const std::string& system) {
+    Config c = c0;
     HttpResponse r;
     switch (c.answer) {
         case Provider::Gemini: r = http(GeminiRequest(c, nullptr, res.question, history, system, false)); break;
@@ -214,6 +242,23 @@ static Result Answer(const Config& c, Result res, std::vector<Turn>& history, co
         case Provider::Groq: r = http(OpenAIChat(c, res.question, history, system, Provider::Groq)); break;
     }
     res.answer = ForWatch(ReplyText(c.answer, r, res.error));
+    bool compat = c.answer == Provider::Groq || c.answer == Provider::OpenAI;
+    if (res.answer.empty() && compat && r.status == 404 && res.error.find("model") != std::string::npos) {
+        // the model was retired: ask the provider which ones it has and try again with a fitting one
+        HttpRequest q;
+        q.get = true;
+        q.url = CompatBase(c.answer) + "/models";
+        q.headers = {{"Authorization", "Bearer " + CompatKey(c, c.answer)}};
+        HttpResponse list = http(q);
+        std::string pick = list.status == 200 ? PickChatModel(list.body) : std::string();
+        if (!pick.empty()) {
+            (c.answer == Provider::Groq ? c.groqModel : c.openaiModel) = pick;
+            res.error.clear();
+            r = http(OpenAIChat(c, res.question, history, system, c.answer));
+            res.answer = ForWatch(ReplyText(c.answer, r, res.error));
+            if (!res.answer.empty()) res.newModel = pick;
+        }
+    }
     if (!res.answer.empty()) {
         history.push_back({res.question, res.answer});
         if (history.size() > 10) history.erase(history.begin());

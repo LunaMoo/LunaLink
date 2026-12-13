@@ -192,8 +192,11 @@ assistant::HttpResponse Http(const assistant::HttpRequest& r) {
         env->DeleteLocalRef(v);
     }
     jstring url = env->NewStringUTF(r.url.c_str());
-    jbyteArray body = env->NewByteArray(jsize(r.body.size()));
-    env->SetByteArrayRegion(body, 0, jsize(r.body.size()), reinterpret_cast<const jbyte*>(r.body.data()));
+    jbyteArray body = nullptr;  // null: GET
+    if (!r.get) {
+        body = env->NewByteArray(jsize(r.body.size()));
+        env->SetByteArrayRegion(body, 0, jsize(r.body.size()), reinterpret_cast<const jbyte*>(r.body.data()));
+    }
     auto res = static_cast<jbyteArray>(env->CallStaticObjectMethod(g_net, m, url, hdr, body));
     if (env->ExceptionCheck()) env->ExceptionClear();
     Bytes all = Arr(env, res);

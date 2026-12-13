@@ -111,7 +111,9 @@ void LoadSettings() {
     g.lastAddress = j.value("watch", "");
     g.healthConnect = j.value("healthConnect", false);
     g.lastName = j.value("watchName", "");
-    g.aiEdit = assistant::Config::FromJson(j.value("assistant", nlohmann::json::object()));
+    nlohmann::json aj = j.value("assistant", nlohmann::json::object());
+    g.aiEdit = assistant::Config::FromJson(aj);
+    if (!aj.contains("speechLanguage")) g.aiEdit.speechLanguage = platform::Language();
 }
 
 void SaveSettings() {
@@ -852,8 +854,13 @@ void DrawAssistant() {
         field("Claude", c.claudeModel);
         field("Groq", c.groqModel);
         field(T("Groq speech to text"), c.groqSpeechModel);
+        field(T("Spoken language (pl, en...; empty: detect)"), c.speechLanguage);
         ImGui::TextUnformatted(T("Extra instructions for the assistant"));
         TextField("##instr", T("Extra instructions for the assistant"), c.instructions, 2);
+    }
+    if (auto u = g.companion->TakeConfigUpdate()) {  // a retired model was replaced
+        c.groqModel = u->groqModel;
+        c.openaiModel = u->openaiModel;
     }
     {  // changes apply at once; written to disk when no field is being edited
         static std::string applied = g.aiEdit.ToJson().dump();

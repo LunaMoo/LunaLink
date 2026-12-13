@@ -5,6 +5,7 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <variant>
@@ -36,6 +37,8 @@ public:
     void AskText(const std::string& question);  // typed in the app: answer shows in Conversation()
     std::vector<ConversationLine> Conversation() const;
     bool Thinking() const;
+    // The assistant replaced a retired model: the settings to keep (once).
+    std::optional<assistant::Config> TakeConfigUpdate();
     platform::Media NowPlaying() const;
 
 private:
@@ -74,6 +77,7 @@ private:
     std::vector<ConversationLine> conversation_;
     std::deque<Job> jobs_;
     bool thinking_ = false;
+    bool configUpdated_ = false;
     std::condition_variable aiCv_;
 
     std::thread loop_, ai_;

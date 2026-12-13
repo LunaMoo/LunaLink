@@ -564,8 +564,31 @@ static void TestAssistantBackends() {
     {
         std::string body(sent[0].body.begin(), sent[0].body.end());
         auto j = nlohmann::json::parse(sent[1].body.begin(), sent[1].body.end());
-        CHECK(body.find("whisper-large-v3-turbo") != std::string::npos && j["model"] == "llama-3.3-70b-versatile");
+        CHECK(body.find("whisper-large-v3-turbo") != std::string::npos && body.find("name=\"language\"\r\n\r\npl") != std::string::npos &&
+              j["model"] == "openai/gpt-oss-120b");
     }
+    // a retired model: the list of models is read and a fitting one answers instead
+    sent.clear();
+    Http retiring = [&](const HttpRequest& q) {
+        sent.push_back(q);
+        HttpResponse o;
+        std::string b;
+        if (q.get) {
+            o.status = 200;
+            b = R"({"data":[{"id":"whisper-large-v3"},{"id":"llama-guard-4"},{"id":"meta-llama/llama-4-maverick"},{"id":"qwen/qwen3-32b"}]})";
+        } else if (nlohmann::json::parse(q.body.begin(), q.body.end())["model"] == "openai/gpt-oss-120b") {
+            o.status = 404;
+            b = R"({"error":{"message":"The model `openai/gpt-oss-120b` does not exist"}})";
+        } else {
+            o.status = 200;
+            b = R"({"choices":[{"message":{"content":"Jestem."}}]})";
+        }
+        o.body.assign(b.begin(), b.end());
+        return o;
+    };
+    r = a.AskText(c, "Jesteś?", hist, retiring, "");
+    CHECK(r.answer == "Jestem." && r.newModel == "meta-llama/llama-4-maverick" && sent.size() == 3 && sent[1].get &&
+          sent[1].url == "https://api.groq.com/openai/v1/models");
 }
 
 // ---- previews: a face archive's preview decodes back to its pixels (all three picture formats)
