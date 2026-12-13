@@ -54,6 +54,7 @@ public final class Ble {
     private static volatile int mtu = 23;
     private static String target;          // the watch we want to stay connected to (null after Disconnect)
     private static String pendingTarget;   // waiting for the Bluetooth permission
+    private static boolean pendingScan;    // a search asked for before the permission was given
     private static int attempt;
     private static boolean discovering;
     private static ScanCallback scanCb;
@@ -104,6 +105,11 @@ public final class Ble {
 
     /** The permission dialog closed. */
     static void onPermissionResult() {
+        if (hasPermission() && pendingScan) {
+            pendingScan = false;
+            startScan();  // the search the permission dialog interrupted
+        }
+        if (!hasPermission()) pendingScan = false;
         if (hasPermission() && pendingTarget != null) {
             String t = pendingTarget;
             pendingTarget = null;
@@ -114,6 +120,7 @@ public final class Ble {
     // ------------------------------------------------------------------ scan
     static void startScan() {
         main.post(() -> {
+            if (!hasPermission()) pendingScan = true;
             if (!usable()) return;
             BluetoothAdapter a = adapter();
             try {
