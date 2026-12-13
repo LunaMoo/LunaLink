@@ -1,4 +1,5 @@
-// Screens: Watch (find + connect), Health (synced data per day), Faces (list, show, delete, install), Log.
+// Screens: Watch (find + connect, music access), Health (synced data per day), Faces (list, show, delete,
+// install), Assistant (the watch's voice button: provider, keys, a test question), Log.
 #include "app.h"
 
 #include <algorithm>
@@ -15,6 +16,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "companion.h"
 #include "health.h"
 #include "i18n.h"
 #include "imgui.h"
@@ -29,7 +31,7 @@ namespace {
 using platform::Device;
 using platform::LinkState;
 
-enum class Tab { Watch, Health, Faces, Log };
+enum class Tab { Watch, Health, Faces, Assistant, Log };
 
 struct State {
     std::mutex m;  // guards the fields filled from other threads
@@ -56,6 +58,12 @@ struct State {
     std::vector<std::string> days;
     std::string day;  // shown day
     nlohmann::json dayData;
+
+    std::unique_ptr<Companion> companion;
+    assistant::Config aiEdit;  // the Assistant tab edits a copy; Save applies it
+    std::string aiQuestion;
+    bool mediaAccess = false;
+    double mediaAccessChecked = -10;
 } g;
 
 std::string Now() {
@@ -80,10 +88,11 @@ void LoadSettings() {
     if (j.is_discarded()) return;
     g.lastAddress = j.value("watch", "");
     g.lastName = j.value("watchName", "");
+    g.aiEdit = assistant::Config::FromJson(j.value("assistant", nlohmann::json::object()));
 }
 
 void SaveSettings() {
-    nlohmann::json j = {{"watch", g.lastAddress}, {"watchName", g.lastName}};
+    nlohmann::json j = {{"watch", g.lastAddress}, {"watchName", g.lastName}, {"assistant", g.aiEdit.ToJson()}};
     std::ofstream(SettingsPath()) << j.dump(2);
 }
 
@@ -192,6 +201,26 @@ void DrawWatch() {
         g.scanning ? platform::StartScan() : platform::StopScan();
     }
     ImGui::TextDisabled("%s", T("A watch already paired with this phone is listed first. Close realme Link before connecting: the watch talks to one app at a time."));
+    if (platform::Mobile()) {
+        double t = ImGui::GetTime();
+        if (t - g.mediaAccessChecked > 2) {
+            g.mediaAccess = platform::HasMediaAccess();
+            g.mediaAccessChecked = t;
+        }
+        ImGui::SeparatorText(T("Music"));
+        if (!g.mediaAccess) {
+            ImGui::TextWrapped("%s", T("To show what the phone plays on the watch and use the watch's music buttons, LunaLink needs notification access."));
+            if (WideButton(T("Allow access"))) platform::AskMediaAccess();
+        } else {
+            platform::Media m = g.companion->NowPlaying();
+            if (m.state == 1 || m.state == 2)
+                ImGui::TextWrapped("%s %s%s%s", m.state == 1 ? T("Playing:") : T("Paused:"), m.title.c_str(),
+                                   m.artist.empty() ? "" : " - ", m.artist.c_str());
+            else
+                ImGui::TextDisabled("%s", T("Nothing plays right now."));
+        }
+        ImGui::Separator();
+    }
     std::vector<Device> devs;
     {
         std::lock_guard<std::mutex> l(g.m);
@@ -491,6 +520,69 @@ void DrawFaces() {
     }
 }
 
+// ---------------------------------------------------------------- Assistant tab
+void KeyField(const char* label, std::string& key) {
+    ImGui::TextUnformatted(label);
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputText((std::string("##") + label).c_str(), &key, ImGuiInputTextFlags_Password);
+}
+
+void DrawAssistant() {
+    using assistant::Provider;
+    assistant::Config& c = g.aiEdit;
+    ImGui::TextWrapped("%s", T("The watch's voice button asks the assistant you choose here, with your own API key. Gemini has a free tier."));
+    const char* speechNames[] = {"Gemini", "OpenAI"};
+    const char* answerNames[] = {"Gemini", "OpenAI", "Claude"};
+    int sp = c.speech == Provider::OpenAI ? 1 : 0, an = int(c.answer);
+    ImGui::TextUnformatted(T("Listens (speech to text)"));
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::Combo("##speech", &sp, speechNames, 2)) c.speech = sp ? Provider::OpenAI : Provider::Gemini;
+    ImGui::TextUnformatted(T("Answers"));
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::Combo("##answer", &an, answerNames, 3)) c.answer = Provider(an);
+    if (c.speech == Provider::Gemini || c.answer == Provider::Gemini) KeyField(T("Gemini API key"), c.geminiKey);
+    if (c.speech == Provider::OpenAI || c.answer == Provider::OpenAI) KeyField(T("OpenAI API key"), c.openaiKey);
+    if (c.answer == Provider::Claude) KeyField(T("Claude API key"), c.claudeKey);
+    if (ImGui::CollapsingHeader(T("Models and instructions"))) {
+        auto field = [](const char* label, std::string& v) {
+            ImGui::TextUnformatted(label);
+            ImGui::SetNextItemWidth(-1);
+            ImGui::InputText((std::string("##") + label).c_str(), &v);
+        };
+        field("Gemini", c.geminiModel);
+        field("OpenAI", c.openaiModel);
+        field(T("OpenAI speech to text"), c.openaiSpeechModel);
+        field("Claude", c.claudeModel);
+        ImGui::TextUnformatted(T("Extra instructions for the assistant"));
+        ImGui::InputTextMultiline("##instr", &c.instructions, ImVec2(-1, Em() * 5));
+    }
+    if (WideButton(T("Save"))) {
+        g.companion->SetAssistant(c);
+        SaveSettings();
+    }
+    ImGui::SeparatorText(T("Try it"));
+    ImGui::SetNextItemWidth(-Em() * 6);
+    ImGui::InputText("##q", &g.aiQuestion);
+    ImGui::SameLine();
+    bool thinking = g.companion->Thinking();
+    ImGui::BeginDisabled(thinking || g.aiQuestion.empty());
+    if (ImGui::Button(T("Ask"), ImVec2(-1, 0))) {
+        g.companion->SetAssistant(c);
+        g.companion->AskText(g.aiQuestion);
+        g.aiQuestion.clear();
+    }
+    ImGui::EndDisabled();
+    if (thinking) ImGui::TextDisabled("%s", T("Thinking..."));
+    auto conv = g.companion->Conversation();
+    for (auto it = conv.rbegin(); it != conv.rend(); ++it) {
+        ImGui::Separator();
+        ImGui::TextDisabled("%s", it->time.c_str());
+        if (!it->question.empty()) ImGui::TextWrapped("> %s", it->question.c_str());
+        if (!it->answer.empty()) ImGui::TextWrapped("%s", it->answer.c_str());
+        else ImGui::TextColored(ImVec4(1, 0.5f, 0.45f, 1), "%s", it->error.c_str());
+    }
+}
+
 // ---------------------------------------------------------------- Log tab
 void DrawLog() {
     if (ImGui::Button(T("Copy"))) {
@@ -542,9 +634,14 @@ void AppInit() {
         g.picked = std::make_pair(name, std::move(data));
     };
     cb.onLog = [](const std::string& s) { Log(s); };
+    cb.onMedia = [](const platform::Media& m) {
+        if (g.companion) g.companion->OnMedia(m);
+    };
     g.session = std::make_unique<WatchSession>(platform::BleTransport(), [](const std::string& s) { Log(s); });
+    g.companion = std::make_unique<Companion>(*g.session, platform::BleTransport(), [](const std::string& s) { Log(s); });
+    g.companion->SetAssistant(g.aiEdit);
     g.session->SetEventHandler([](const Incoming& in) {
-        Log(std::string("watch: ") + (in.v3 ? "cmd " + std::to_string(in.frame.cmd) + " " + Hex(in.frame.payload, 24) : Hex(in.raw, 24)));
+        if (g.companion) g.companion->OnWatchEvent(in);
     });
     g.store = std::make_unique<health::Store>(platform::DataDir() + "health");
     platform::Init(cb);
@@ -554,7 +651,8 @@ void AppInit() {
 
 bool AppBusy() {
     std::lock_guard<std::mutex> l(g.m);
-    return g.scanning || g.link == LinkState::Connecting || (g.session && g.session->Status().busy);
+    return g.scanning || g.link == LinkState::Connecting || (g.session && g.session->Status().busy) ||
+           (g.companion && g.companion->Thinking());
 }
 
 bool AppBack() {
@@ -571,6 +669,7 @@ bool AppBack() {
 
 void AppShutdown() {
     platform::StopScan();
+    g.companion.reset();
     g.session.reset();
 }
 
@@ -586,6 +685,7 @@ void AppFrame() {
         }
         if (fresh) {
             if (g.tab == Tab::Watch) g.switchTo = Tab::Health;
+            g.companion->OnConnected();
             PostSync();
         }
         if (picked) InstallFile(picked->first, std::move(picked->second));
@@ -614,6 +714,10 @@ void AppFrame() {
         }
         if (tab(T("Faces"), Tab::Faces)) {
             DrawFaces();
+            ImGui::EndTabItem();
+        }
+        if (tab(T("Assistant"), Tab::Assistant)) {
+            DrawAssistant();
             ImGui::EndTabItem();
         }
         if (tab(T("Log"), Tab::Log)) {

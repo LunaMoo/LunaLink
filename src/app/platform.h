@@ -4,6 +4,7 @@
 #include <functional>
 #include <string>
 
+#include "assistant.h"
 #include "session.h"
 
 namespace ll::platform {
@@ -17,12 +18,21 @@ struct Device {
 
 enum class LinkState { Off, Connecting, Connected };
 
+// What the phone plays (another app's media session), seen through notification access.
+struct Media {
+    int state = 3;  // 1 playing, 2 paused, 3 nothing
+    int positionS = 0, durationS = 0;
+    std::string title, artist, app;
+    int volume = 0, maxVolume = 0;
+};
+
 struct Callbacks {
     std::function<void(const Device&)> onDevice;                         // scan result (any thread)
     std::function<void(LinkState, const std::string& note)> onState;     // any thread
     std::function<void(int, const Bytes&)> onNotify;  // channel (0 normal, 1 bulk), bytes; any thread
     std::function<void(const std::string& name, Bytes data)> onFile;     // a picked file (any thread)
     std::function<void(const std::string&)> onLog;                       // any thread
+    std::function<void(const Media&)> onMedia;                           // any thread
 };
 
 void Init(const Callbacks& cb);
@@ -36,5 +46,14 @@ void PickFile();              // result through Callbacks::onFile
 std::string Language();       // "pl", "en", ...
 std::string DataDir();        // where settings live, ends with a separator
 bool Mobile();
+
+// Music of other apps. Needs notification access, which only the user can grant in system settings.
+bool HasMediaAccess();
+void AskMediaAccess();  // opens the system screen
+void MediaRefresh();    // a fresh Callbacks::onMedia soon
+void MediaCommand(int key, int value);  // 1 play, 2 pause, 3 stop, 4 previous, 5 next, 15 volume (value: percent)
+
+// Blocking HTTPS for the assistant, from any thread but the UI's.
+assistant::HttpResponse Http(const assistant::HttpRequest& r);
 
 }  // namespace ll::platform

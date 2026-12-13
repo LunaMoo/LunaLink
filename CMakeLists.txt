@@ -39,6 +39,15 @@ FetchContent_GetProperties(stb)
 if(NOT stb_POPULATED)
     FetchContent_Populate(stb)
 endif()
+# Google's SBC codec (Apache-2.0): decodes the watch's mSBC voice
+FetchContent_Declare(libsbc GIT_REPOSITORY https://github.com/google/libsbc.git GIT_TAG 6e505650145c9973d08a0bdd5e5f5e1914305e40)
+FetchContent_GetProperties(libsbc)
+if(NOT libsbc_POPULATED)
+    FetchContent_Populate(libsbc)
+endif()
+add_library(lunalink_sbc STATIC ${libsbc_SOURCE_DIR}/src/sbc.c ${libsbc_SOURCE_DIR}/src/bits.c)
+target_include_directories(lunalink_sbc PUBLIC ${libsbc_SOURCE_DIR}/include)
+set_target_properties(lunalink_sbc PROPERTIES C_STANDARD 11 POSITION_INDEPENDENT_CODE ON)
 
 # ---------------------------------------------------------------- protocol core (no UI, no platform code)
 add_library(lunalink_core STATIC
@@ -46,11 +55,12 @@ add_library(lunalink_core STATIC
     src/core/d1.cpp
     src/core/iwf.cpp
     src/core/session.cpp src/core/health.cpp
+    src/core/music.cpp src/core/ai.cpp src/core/msbc.c src/core/assistant.cpp
     src/core/third_party.cpp
     ${miniz_SOURCE_DIR}/miniz.c
 )
 target_include_directories(lunalink_core PUBLIC src/core PRIVATE ${miniz_SOURCE_DIR} ${stb_SOURCE_DIR})
-target_link_libraries(lunalink_core PUBLIC nlohmann_json::nlohmann_json)
+target_link_libraries(lunalink_core PUBLIC nlohmann_json::nlohmann_json lunalink_sbc)
 find_package(Threads REQUIRED)
 target_link_libraries(lunalink_core PUBLIC Threads::Threads)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

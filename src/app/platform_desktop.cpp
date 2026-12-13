@@ -26,6 +26,16 @@ void Disconnect() {}
 Transport& BleTransport() { return g_none; }
 void PickFile() {}  // desktop UI asks for a path instead (app.cpp)
 bool Mobile() { return false; }
+bool HasMediaAccess() { return false; }
+void AskMediaAccess() {}
+void MediaRefresh() {}
+void MediaCommand(int, int) {}
+
+assistant::HttpResponse Http(const assistant::HttpRequest&) {
+    assistant::HttpResponse r;
+    r.error = "the assistant needs the Android app for now";
+    return r;
+}
 
 std::string Language() {
     std::string s = "en";

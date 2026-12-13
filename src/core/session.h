@@ -69,7 +69,13 @@ public:
 
     void OnNotify(const Bytes& chunk, int channel = 0);  // any thread; each channel joins its own pieces
     void OnDisconnected();              // any thread: fails whatever waits
+    // Watch-initiated messages (07 .., 11 .. voice) and replies to Send* always go here, even while a
+    // command waits; the handler runs on the BLE thread, so it should only queue work.
     void SetEventHandler(EventFn f);
+
+    // Fire-and-forget writes, from any thread (they do not wait for a reply).
+    bool Send(const Bytes& raw);
+    bool SendV3(uint16_t command, const Bytes& payload);
 
     // Queues work for the worker thread; label shows in the status while it runs.
     void Post(const std::string& label, std::function<void(WatchSession&)> job);
@@ -112,6 +118,7 @@ private:
     bool dropped_ = false;  // disconnected while waiting
     SessionStatus status_;
 
+    std::mutex wm_;  // one whole message at a time on the link
     std::mutex jm_;
     std::condition_variable jcv_;
     std::deque<std::pair<std::string, std::function<void(WatchSession&)>>> jobs_;

@@ -45,6 +45,12 @@ Bytes SetTimeCommand(int year, int month, int day, int hour, int min, int sec, i
     return b;
 }
 
+// Messages no command waits for: the watch's own events and the acks of fire-and-forget sends.
+static bool Unsolicited(const Incoming& in) {
+    if (in.v3) return in.frame.cmd == 0x000A || in.frame.cmd == 0x0020;
+    return !in.raw.empty() && (in.raw[0] == 0x07 || in.raw[0] == 0x11);
+}
+
 WatchSession::WatchSession(Transport& t, LogFn log) : t_(t), log_(std::move(log)) {
     worker_ = std::thread([this] { Worker(); });
 }
@@ -75,7 +81,7 @@ void WatchSession::OnNotify(const Bytes& chunk, int channel) {
         EventFn ev;
         {
             std::lock_guard<std::mutex> l(m_);
-            if (waiting_) {
+            if (waiting_ && !Unsolicited(in)) {
                 inbox_.push_back(std::move(in));
                 continue;
             }
@@ -156,7 +162,26 @@ void WatchSession::Worker() {
 }
 
 bool WatchSession::WriteOrThrow(const Bytes& b, bool noResponse) {
+    std::lock_guard<std::mutex> l(wm_);
     if (!t_.Write(b, noResponse)) throw std::runtime_error("write to the watch failed");
+    return true;
+}
+
+bool WatchSession::Send(const Bytes& raw) {
+    std::lock_guard<std::mutex> l(wm_);
+    return t_.Connected() && t_.Write(raw, false);
+}
+
+bool WatchSession::SendV3(uint16_t command, const Bytes& payload) {
+    uint16_t seq;
+    {
+        std::lock_guard<std::mutex> l(m_);
+        seq = nseq_++;
+    }
+    std::lock_guard<std::mutex> l(wm_);
+    if (!t_.Connected()) return false;
+    for (auto& piece : SplitV3(EncodeV3(command, seq, payload), size_t(std::max(20, t_.Mtu() - 3))))
+        if (!t_.Write(piece, false)) return false;
     return true;
 }
 
@@ -191,7 +216,11 @@ V3Frame WatchSession::Request(uint16_t command, const Bytes& payload, int timeou
         seq = nseq_++;
         waiting_ = true;
     }
-    for (auto& piece : SplitV3(EncodeV3(command, seq, payload), size_t(std::max(20, t_.Mtu() - 3)))) WriteOrThrow(piece);
+    {
+        std::lock_guard<std::mutex> l(wm_);
+        for (auto& piece : SplitV3(EncodeV3(command, seq, payload), size_t(std::max(20, t_.Mtu() - 3))))
+            if (!t_.Write(piece, false)) throw std::runtime_error("write to the watch failed");
+    }
     auto in = Wait([&](const Incoming& i) { return i.v3 && i.frame.cmd == command && (!match || match(i.frame)); }, timeoutMs);
     if (!in) {
         char b[48];

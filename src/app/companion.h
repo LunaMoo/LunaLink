@@ -1,0 +1,82 @@
+// What runs while the watch is connected, apart from the screens: the phone's music on the watch,
+// the watch's music buttons, and the voice assistant. Has its own threads; any thread may call in.
+#pragma once
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <variant>
+#include <vector>
+
+#include "ai.h"
+#include "assistant.h"
+#include "platform.h"
+#include "session.h"
+
+namespace ll {
+
+struct ConversationLine {
+    std::string time, question, answer, error;
+};
+
+class Companion {
+public:
+    using LogFn = std::function<void(const std::string&)>;
+    Companion(WatchSession& s, Transport& t, LogFn log);
+    ~Companion();
+
+    void OnWatchEvent(const Incoming& in);
+    void OnMedia(const platform::Media& m);
+    void OnConnected();
+
+    void SetAssistant(const assistant::Config& c);
+    assistant::Config AssistantConfig() const;
+    void AskText(const std::string& question);  // typed in the app: answer shows in Conversation()
+    std::vector<ConversationLine> Conversation() const;
+    bool Thinking() const;
+    platform::Media NowPlaying() const;
+
+private:
+    struct Connected {};
+    using Item = std::variant<Incoming, platform::Media, Connected>;
+    struct Job {
+        Bytes wav;          // spoken question...
+        std::string text;   // ...or typed
+        bool fromWatch = false;
+    };
+
+    void Loop();
+    void AiLoop();
+    void Handle(const Incoming& in);
+    void SendMusic(const platform::Media& m);
+    void Answer(const Job& j);
+
+    WatchSession& s_;
+    Transport& t_;
+    LogFn log_;
+
+    mutable std::mutex m_;
+    std::condition_variable cv_;
+    std::deque<Item> items_;
+    bool quit_ = false;
+
+    // event thread only
+    ai::Voice voice_;
+    bool musicOn_ = false;
+    Bytes lastMusic_;
+
+    // shared, under m_
+    platform::Media media_;
+    assistant::Config config_;
+    std::vector<assistant::Turn> history_;
+    std::vector<ConversationLine> conversation_;
+    std::deque<Job> jobs_;
+    bool thinking_ = false;
+    std::condition_variable aiCv_;
+
+    std::thread loop_, ai_;
+};
+
+}  // namespace ll

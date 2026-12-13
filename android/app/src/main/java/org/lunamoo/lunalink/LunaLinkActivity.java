@@ -20,11 +20,16 @@ public class LunaLinkActivity extends SDLActivity {
     private static final int REQ_PICK = 4101;
     private static final int REQ_BLUETOOTH = 4102;
     private static LunaLinkActivity instance;
+    /** The native library is loaded (SDL does it in onCreate): Java may call native methods. */
+    static volatile boolean nativeReady = false;
+
+    static LunaLinkActivity instance() { return instance; }
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         instance = this;
+        nativeReady = true;
         Ble.init(this);
     }
 

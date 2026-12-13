@@ -134,6 +134,15 @@ int main(int, char**) {
         ImGui::NewFrame();
         ll::AppFrame();
         ImGui::Render();
+#if defined(__ANDROID__)
+        {  // the on-screen keyboard follows the text fields
+            static bool keyboard = false;
+            if (io.WantTextInput != keyboard) {
+                keyboard = io.WantTextInput;
+                keyboard ? SDL_StartTextInput() : SDL_StopTextInput();
+            }
+        }
+#endif
         glViewport_(0, 0, int(io.DisplaySize.x * io.DisplayFramebufferScale.x), int(io.DisplaySize.y * io.DisplayFramebufferScale.y));
         glClearColor_(0.07f, 0.08f, 0.10f, 1);
         glClear_(0x00004000);  // GL_COLOR_BUFFER_BIT

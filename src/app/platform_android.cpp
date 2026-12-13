@@ -16,7 +16,10 @@ namespace {
 Callbacks g_cb;
 jclass g_ble = nullptr;       // global refs, looked up on the SDL thread (other threads can't FindClass app classes)
 jclass g_activity = nullptr;
+jclass g_media = nullptr;
+jclass g_net = nullptr;
 std::atomic<bool> g_connected{false};
+std::atomic<bool> g_ready{false};  // Init done: callbacks may run
 std::atomic<int> g_mtu{23};
 
 JNIEnv* Env() { return static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv()); }  // attaches worker threads too
@@ -92,6 +95,9 @@ void Init(const Callbacks& cb) {
     };
     g_ble = find("org/lunamoo/lunalink/Ble");
     g_activity = find("org/lunamoo/lunalink/LunaLinkActivity");
+    g_media = find("org/lunamoo/lunalink/Media");
+    g_net = find("org/lunamoo/lunalink/Net");
+    g_ready = true;
 }
 
 bool HasBluetooth() { return g_ble != nullptr; }
@@ -107,6 +113,66 @@ void Disconnect() { CallVoid(g_ble, "disconnect", "()V"); }
 Transport& BleTransport() { return g_transport; }
 void PickFile() { CallVoid(g_activity, "pickFile", "()V"); }
 bool Mobile() { return true; }
+
+bool HasMediaAccess() {
+    JNIEnv* env = Env();
+    if (!env || !g_media) return false;
+    jmethodID m = env->GetStaticMethodID(g_media, "hasAccess", "()Z");
+    if (!m) {
+        env->ExceptionClear();
+        return false;
+    }
+    jboolean r = env->CallStaticBooleanMethod(g_media, m);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return false;
+    }
+    return r;
+}
+void AskMediaAccess() { CallVoid(g_media, "askAccess", "()V"); }
+void MediaRefresh() { CallVoid(g_media, "refresh", "()V"); }
+void MediaCommand(int key, int value) { CallVoid(g_media, "command", "(II)V", jint(key), jint(value)); }
+
+assistant::HttpResponse Http(const assistant::HttpRequest& r) {
+    assistant::HttpResponse out;
+    JNIEnv* env = Env();
+    if (!env || !g_net) {
+        out.error = "no network access";
+        return out;
+    }
+    jmethodID m = env->GetStaticMethodID(g_net, "request", "(Ljava/lang/String;[Ljava/lang/String;[B)[B");
+    if (!m) {
+        env->ExceptionClear();
+        out.error = "no network access";
+        return out;
+    }
+    jclass strCls = env->FindClass("java/lang/String");
+    jobjectArray hdr = env->NewObjectArray(jsize(r.headers.size() * 2), strCls, nullptr);
+    for (size_t i = 0; i < r.headers.size(); i++) {
+        jstring k = env->NewStringUTF(r.headers[i].first.c_str());
+        jstring v = env->NewStringUTF(r.headers[i].second.c_str());
+        env->SetObjectArrayElement(hdr, jsize(i * 2), k);
+        env->SetObjectArrayElement(hdr, jsize(i * 2 + 1), v);
+        env->DeleteLocalRef(k);
+        env->DeleteLocalRef(v);
+    }
+    jstring url = env->NewStringUTF(r.url.c_str());
+    jbyteArray body = env->NewByteArray(jsize(r.body.size()));
+    env->SetByteArrayRegion(body, 0, jsize(r.body.size()), reinterpret_cast<const jbyte*>(r.body.data()));
+    auto res = static_cast<jbyteArray>(env->CallStaticObjectMethod(g_net, m, url, hdr, body));
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    Bytes all = Arr(env, res);
+    for (jobject o : {jobject(res), jobject(body), jobject(url), jobject(hdr), jobject(strCls)})
+        if (o) env->DeleteLocalRef(o);
+    if (all.size() < 4) {
+        out.error = "no answer";
+        return out;
+    }
+    out.status = int(GetU32BE(all.data()));
+    out.body.assign(all.begin() + 4, all.end());
+    if (out.status == 0) out.error.assign(out.body.begin(), out.body.end());
+    return out;
+}
 
 std::string Language() {
     std::string s = "en";
@@ -148,6 +214,21 @@ JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_Ble_nativeOnNotify(JNIEnv* env,
 
 JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_Ble_nativeOnLog(JNIEnv* env, jclass, jstring text) {
     if (g_cb.onLog) g_cb.onLog(Str(env, text));
+}
+
+JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_Media_nativeOnMedia(JNIEnv* env, jclass, jint state, jint pos, jint dur,
+                                                                  jstring title, jstring artist, jint vol, jint maxVol,
+                                                                  jstring app) {
+    Media m;
+    m.state = state;
+    m.positionS = pos;
+    m.durationS = dur;
+    m.title = Str(env, title);
+    m.artist = Str(env, artist);
+    m.app = Str(env, app);
+    m.volume = vol;
+    m.maxVolume = maxVol;
+    if (g_ready && g_cb.onMedia) g_cb.onMedia(m);
 }
 
 JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_LunaLinkActivity_nativeOnFile(JNIEnv* env, jclass, jstring name,

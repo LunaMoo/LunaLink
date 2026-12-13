@@ -33,15 +33,28 @@ stress and HRV (values match what realme Link printed).
 - SpO₂, stress, HRV, noise: the same pairs in **minutes**.
 - Sleep: stages 1 awake, 2 light, 3 deep, 4 REM (IDO numbering; 3/4 not yet confirmed against the watch's own screen).
 
-## Music (seen 2026-12-13, not built yet)
+## Music (built: `src/core/music.h`)
 
 - `06 01 00 00 00 00` music on / `06 01 01 00 00 00` off (realme Link events MUSIC_START 500 / MUSIC_STOP 501).
 - v3 `0x0A`, 139-byte payload, now playing:
   `state | position s u16 | duration s u16 | title len u16 | title[64] | max volume | volume | artist len u16 | artist[64]`.
-  State 3 = nothing playing; a playing track was sent with state 2 (so 1/2 = play/pause is a guess to check).
-  Max volume 30, volume 10..16 seen.
+  State 1 playing, 2 paused, 3 nothing. realme Link sends it on every change and every 5 s while playing.
+  Confirmed against a captured frame.
+- Watch buttons → phone: `07 01 01` play, `02` pause, `03` stop, `04` previous, `05` next, `07 01 0F <0..100>` volume.
+  Previous / next / volume seen in the 2026-12-13 log; play / pause follow the same numbering (realme events 551-555).
 - v3 `0x4001`: list of music files stored on the watch (`10 00 00 00` count, `10 02 01 00` items).
-- Watch buttons → phone: **not captured yet**.
+
+## Voice assistant (built: `src/core/ai.h`, `src/core/assistant.h`)
+
+| Direction | Bytes | Meaning |
+| --- | --- | --- |
+| watch → phone | `07 70 02` | assistant opened; phone answers `07 70 00 00 00 00 00` |
+| watch → phone | `11 01 01` | recording starts; phone answers `11 01 01` |
+| watch → phone | `11 02 seq len u16 data` | mSBC frames, 57 bytes each (16 kHz mono, bitpool 26); not in realme Link's traces, layout from libVeryFitMulti `voice_file_tran_receive_data` |
+| watch → phone | `07 71 02` | the user stopped; phone answers `07 71` |
+| watch → phone | `11 03 n u16` | recording ends, repeated; phone answers `11 03 01`, later ones `11 03 04` |
+| phone → watch | v3 `0x20` | `0 | error | type | packets | index | len u16 | 4×0 | status | 9×0 | UTF-8 text`; type 1 what was heard (status 1 partial, 2 final, 3 done), type 2 the answer; the watch acks `00 00 01` |
+| phone → watch | `06 70 00 nn 00` | sent after some answers; meaning unknown, LunaLink leaves it out |
 
 ## Other commands seen 2026-12-13 (not built yet)
 

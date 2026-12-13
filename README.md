@@ -13,6 +13,10 @@ built from captures of realme Link's own traffic and confirmed on a real watch b
 - On every connection: battery and firmware, the phone's time and time zone, faces, health sync
 - Health, kept on the phone per day: steps, distance and kcal (15-minute bars), heart rate through the day,
   sleep (stages, fell asleep / woke up), blood oxygen, stress, HRV, noise
+- Music: what the phone plays shows on the watch; the watch's previous / next / play / pause / volume control the phone
+  (needs notification access)
+- Voice assistant: the watch's voice button asks Gemini, OpenAI or Claude with your own API key; it hears with
+  Gemini or OpenAI and answers in the language you spoke
 - Watch faces: list the 10 slots, show one, delete one, install from a `.zip` face folder, `.iwf` or `.iwf.lz`
   (a face with the same name is replaced instead of filling another slot)
 - Desktop: pack a face folder into the `.iwf.lz` the watch takes (Bluetooth on desktop comes later)
@@ -41,7 +45,13 @@ installs over the old one.
 
 | Path | What |
 | --- | --- |
-| `src/core` | protocol: v3 frames, D1 file transfer, FastLZ/LZ4, face archives, health records, the watch session |
+| `src/core` | protocol: v3 frames, D1 file transfer, FastLZ/LZ4, face archives, health records, music, voice (mSBC via Google's libsbc), assistant backends, the watch session |
 | `src/app` | Dear ImGui screens and the platform layer (Android through JNI) |
 | `android` | Gradle project, `Ble.java` (BluetoothGatt) and the activity |
 | `tests` | protocol tests: frames captured from realme Link, codecs, a simulated watch |
+
+## Third-party code
+
+Fetched at build time: [Dear ImGui](https://github.com/ocornut/imgui) (MIT), [SDL2](https://github.com/libsdl-org/SDL) (zlib),
+[nlohmann/json](https://github.com/nlohmann/json) (MIT), [miniz](https://github.com/richgel999/miniz) (MIT),
+[stb_image](https://github.com/nothings/stb) (MIT / public domain), [Google libsbc](https://github.com/google/libsbc) (Apache-2.0).

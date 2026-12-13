@@ -1,0 +1,43 @@
+// Music: what the phone plays, shown on the watch, and the watch's music buttons.
+//
+//   phone -> watch  06 01 00 00 00 00      music on (sent when playback starts), 06 01 01 ... off
+//   phone -> watch  v3 0x000A, 139 bytes:  state | position s u16 | duration s u16 | title len u16 |
+//                   title[64] | max volume | volume | artist len u16 | artist[64]
+//                   (state 1 playing, 2 paused, 3 nothing); realme Link repeats it every 5 s while playing
+//   watch -> phone  07 01 <key>: 01 play, 02 pause, 03 stop, 04 previous, 05 next,
+//                   0F <percent>: volume 0..100
+//
+// From realme Link logs of a Realme Watch S5 (2026-12-13).
+#pragma once
+#include <optional>
+#include <string>
+
+#include "bytes.h"
+
+namespace ll::music {
+
+constexpr uint16_t kCmdInfo = 0x000A;
+
+enum State : uint8_t { Playing = 1, Paused = 2, Stopped = 3 };
+
+struct NowPlaying {
+    State state = Stopped;
+    int positionS = 0, durationS = 0;
+    std::string title, artist;
+    int maxVolume = 0, volume = 0;
+};
+
+Bytes InfoPayload(const NowPlaying& n);
+Bytes Switch(bool on);  // 06 01 ...
+
+enum class Key { Play, Pause, Stop, Previous, Next, Volume };
+struct Event {
+    Key key;
+    int volumePercent = 0;
+};
+std::optional<Event> ParseEvent(const Bytes& raw);
+
+// Cuts UTF-8 text to at most n bytes without splitting a character.
+std::string Utf8Cut(const std::string& s, size_t n);
+
+}  // namespace ll::music

@@ -1,0 +1,75 @@
+// The assistant behind the watch's voice button: speech to text, then an answer, from the provider
+// the user picked (Gemini, OpenAI or Claude) with their own API key.
+//
+// Requests are built and parsed here; the platform only moves bytes over HTTPS.
+#pragma once
+#include <functional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+#include "bytes.h"
+
+namespace ll::assistant {
+
+enum class Provider { Gemini = 0, OpenAI = 1, Claude = 2 };
+const char* Name(Provider p);
+
+struct Config {
+    Provider speech = Provider::Gemini;  // Claude cannot listen: Gemini or OpenAI
+    Provider answer = Provider::Gemini;
+    std::string geminiKey, openaiKey, claudeKey;
+    std::string geminiModel = "gemini-3.5-flash";
+    std::string openaiModel = "gpt-5.4-mini";
+    std::string openaiSpeechModel = "gpt-4o-mini-transcribe";
+    std::string claudeModel = "claude-haiku-5-5";
+    std::string instructions;  // the user's own additions to the system prompt
+    nlohmann::json ToJson() const;
+    static Config FromJson(const nlohmann::json& j);
+};
+
+struct HttpRequest {
+    std::string url;
+    std::vector<std::pair<std::string, std::string>> headers;
+    Bytes body;
+};
+struct HttpResponse {
+    int status = 0;  // 0: no connection
+    Bytes body;
+    std::string error;
+};
+using Http = std::function<HttpResponse(const HttpRequest&)>;
+
+struct Turn {
+    std::string question, answer;
+};
+
+struct Result {
+    std::string question, answer, error;
+};
+
+class Assistant {
+public:
+    // One spoken question (16 kHz WAV). history holds this conversation's earlier turns and grows.
+    Result Ask(const Config& c, const Bytes& wav, std::vector<Turn>& history, const Http& http, const std::string& now) const;
+    // A typed question (the app's test button).
+    Result AskText(const Config& c, const std::string& question, std::vector<Turn>& history, const Http& http,
+                   const std::string& now) const;
+};
+
+// Pieces, public for tests.
+std::string Base64(const Bytes& b);
+std::string SystemPrompt(const Config& c, const std::string& now);
+HttpRequest GeminiRequest(const Config& c, const Bytes* wav, const std::string& text, const std::vector<Turn>& history,
+                          const std::string& system, bool transcribeOnly);
+HttpRequest OpenAITranscription(const Config& c, const Bytes& wav);
+HttpRequest OpenAIChat(const Config& c, const std::string& question, const std::vector<Turn>& history, const std::string& system);
+HttpRequest ClaudeMessages(const Config& c, const std::string& question, const std::vector<Turn>& history, const std::string& system);
+// Text out of a provider's reply; empty with error set when it failed.
+std::string ReplyText(Provider p, const HttpResponse& r, std::string& error);
+// Plain text for a small screen: no markdown marks, collapsed blank lines.
+std::string ForWatch(const std::string& s);
+
+}  // namespace ll::assistant

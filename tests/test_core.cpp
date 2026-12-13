@@ -5,13 +5,18 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <cmath>
 #include <map>
 #include <random>
 #include <thread>
 
 #include "d1.h"
 #include "frame.h"
+#include "ai.h"
+#include "assistant.h"
 #include "health.h"
+#include "music.h"
+#include "msbc.h"
 #include "iwf.h"
 #include "session.h"
 
@@ -381,6 +386,168 @@ static void TestSessionHealth() {
     CHECK(got.size() == 2 && health::DateOf(got[0]) == "2026-12-11" && health::DateOf(got[1]) == "2026-12-10");
 }
 
+// ---- music: the now-playing frame realme Link sent (2026-12-13 19:10:09) and the watch's buttons
+static void TestMusic() {
+    music::NowPlaying n;
+    n.state = music::Playing;
+    n.durationS = 186;
+    n.title = "Radioactive";
+    n.artist = "Imagine Dragons";
+    n.maxVolume = 30;
+    n.volume = 2;
+    Bytes want = FromHex(
+        "33 DA AD DA AD 01 96 00 0A 00 DC 00 01 00 00 BA 00 0B 00 52 61 64 69 6F 61 63 74 69 76 65 00 00 00 00 00 00 00 00 00 "
+        "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 "
+        "00 00 00 00 00 1E 02 0F 00 49 6D 61 67 69 6E 65 20 44 72 61 67 6F 6E 73 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 "
+        "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 93 C8");
+    CHECK(EncodeV3(music::kCmdInfo, 0xDC, music::InfoPayload(n)) == want);
+    CHECK(music::InfoPayload(n).size() == 139);
+    n.title = std::string(70, 'a') + "\xC4\x99";  // too long: cut, never inside a character
+    CHECK(music::InfoPayload(n)[5] == 64);
+    CHECK(music::Utf8Cut("a\xC4\x99", 2) == "a");
+    CHECK(music::Switch(true) == FromHex("06 01 00 00 00 00") && music::Switch(false) == FromHex("06 01 01 00 00 00"));
+    auto next = music::ParseEvent(FromHex("07 01 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"));
+    CHECK(next && next->key == music::Key::Next);
+    auto vol = music::ParseEvent(FromHex("07 01 0F 64 00"));
+    CHECK(vol && vol->key == music::Key::Volume && vol->volumePercent == 100);
+    CHECK(music::ParseEvent(FromHex("07 01 04"))->key == music::Key::Previous);
+    CHECK(!music::ParseEvent(FromHex("07 40 5A")));
+}
+
+// ---- assistant: text frames realme Link sent (2026-12-13 19:07) and a voice recording through mSBC
+static void TestAssistant() {
+    auto q = ai::TextPayloads(ai::Question, ai::Partial, "Ej we\xC5\xBA wyszu");
+    CHECK(q.size() == 1 && EncodeV3(ai::kCmdText, 0x94, q[0]) ==
+                               FromHex("33 DA AD DA AD 01 2D 00 20 00 94 00 00 00 01 01 01 0D 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 "
+                                       "45 6A 20 77 65 C5 BA 20 77 79 73 7A 75 EB C3"));
+    auto a = ai::TextPayloads(ai::Answer, ai::None, "Jasne, czego szukasz? Podaj mi prosz\xC4\x99 wi\xC4\x99" "cej szczeg\xC3\xB3\xC5\x82\xC3\xB3w.");
+    CHECK(a.size() == 1 && EncodeV3(ai::kCmdText, 0x9C, a[0]) ==
+                               FromHex("33 DA AD DA AD 01 5D 00 20 00 9C 00 00 00 02 01 01 3D 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 "
+                                       "4A 61 73 6E 65 2C 20 63 7A 65 67 6F 20 73 7A 75 6B 61 73 7A 3F 20 50 6F 64 61 6A 20 6D 69 20 70 72 "
+                                       "6F 73 7A C4 99 20 77 69 C4 99 63 65 6A 20 73 7A 63 7A 65 67 C3 B3 C5 82 C3 B3 77 2E CE 97"));
+    auto longA = ai::TextPayloads(ai::Answer, ai::None, std::string(400, 'x'));
+    CHECK(longA.size() == 3 && longA[2][3] == 3 && longA[2][4] == 3 && GetU16LE(&longA[2][5]) == 40);
+
+    // a 1 kHz tone, encoded the way the watch does (mSBC), sent 4 frames a packet, one packet lost
+    std::vector<int16_t> tone(120 * 40);
+    for (size_t i = 0; i < tone.size(); i++) tone[i] = int16_t(8000 * std::sin(2 * 3.14159265 * 1000 * double(i) / 16000));
+    msbc* enc = msbc_new();
+    std::vector<Bytes> frames;
+    for (size_t o = 0; o < tone.size(); o += 120) {
+        Bytes f(MSBC_FRAME_SIZE);
+        CHECK(msbc_encode(enc, &tone[o], f.data()) == 0);
+        frames.push_back(f);
+    }
+    msbc_free(enc);
+    ai::Voice v;
+    std::vector<Bytes> replies;
+    CHECK(v.OnMessage(FromHex("07 70 02 00"), replies) == ai::Voice::Event::Opened);
+    CHECK(v.OnMessage(FromHex("11 01 01 00"), replies) == ai::Voice::Event::Started);
+    for (size_t p = 0; p < frames.size() / 4; p++) {
+        if (p == 3) continue;  // lost on the air
+        Bytes pkt = {0x11, 0x02, uint8_t(p)};
+        PutU16LE(pkt, 4 * MSBC_FRAME_SIZE);
+        for (size_t k = 0; k < 4; k++) Append(pkt, frames[p * 4 + k]);
+        CHECK(v.OnMessage(pkt, replies) == ai::Voice::Event::None);
+    }
+    CHECK(v.OnMessage(FromHex("07 71 02"), replies) == ai::Voice::Event::None);
+    CHECK(v.OnMessage(FromHex("11 03 FD 01"), replies) == ai::Voice::Event::Ended);
+    CHECK(v.OnMessage(FromHex("11 03 FD 01"), replies) == ai::Voice::Event::None);
+    CHECK(replies == std::vector<Bytes>({FromHex("07 70 00 00 00 00 00"), FromHex("11 01 01"), FromHex("07 71"), FromHex("11 03 01"),
+                                         FromHex("11 03 04")}));
+    CHECK(v.LostPackets() == 1 && v.Pcm().size() == tone.size());
+    // the decoded tone matches the original (after the codec delay), away from the concealed packet
+    double err = 0, ref = 0;
+    const int delay = 73;  // SBC encoder + decoder delay at 8 subbands, in samples
+    for (size_t i = 120 * 20; i < tone.size() - delay; i++) {
+        double d = double(v.Pcm()[i + delay]) - tone[i];
+        err += d * d;
+        ref += double(tone[i]) * tone[i];
+    }
+    CHECK(err < ref * 0.05);
+    if (!(err < ref * 0.05)) std::printf("  tone error ratio %.3f\n", err / ref);
+    Bytes wav = ai::Wav(v.Pcm());
+    CHECK(wav.size() == 44 + v.Pcm().size() * 2 && GetU32LE(&wav[24]) == 16000);
+}
+
+// ---- assistant backends: requests and replies, with a fake network
+static Bytes B(const std::string& s) { return Bytes(s.begin(), s.end()); }
+
+static void TestAssistantBackends() {
+    using namespace assistant;
+    CHECK(Base64(B("Man")) == "TWFu" && Base64(B("Ma")) == "TWE=" && Base64(B("M")) == "TQ==" && Base64({}) == "");
+    CHECK(ForWatch("## Hi\n**bold** and `code`\n\n\n\nend  ") == "Hi\nbold and code\n\nend");
+
+    Config c;
+    c.geminiKey = "gk";
+    c.openaiKey = "ok";
+    c.claudeKey = "ck";
+    CHECK(Config::FromJson(c.ToJson()).ToJson() == c.ToJson());
+    Bytes wav = ai::Wav(std::vector<int16_t>(160, 0));
+    std::vector<HttpRequest> sent;
+    std::vector<std::string> replies;
+    Http fake = [&](const HttpRequest& r) {
+        sent.push_back(r);
+        HttpResponse out;
+        out.status = 200;
+        std::string body = replies.empty() ? "{}" : replies.front();
+        if (!replies.empty()) replies.erase(replies.begin());
+        out.body = B(body);
+        return out;
+    };
+    Assistant a;
+    std::vector<Turn> hist;
+
+    // Gemini hears and answers in one call
+    replies = {R"({"candidates":[{"content":{"parts":[{"text":"{\"question\":\"Która godzina?\",\"answer\":\"Jest **19:30**.\"}"}]}}]})"};
+    Result r = a.Ask(c, wav, hist, fake, "2026-12-13 19:30");
+    CHECK(r.error.empty() && r.question == "Która godzina?" && r.answer == "Jest 19:30.");
+    CHECK(sent.size() == 1 && sent[0].url.find("models/gemini-3.5-flash:generateContent") != std::string::npos);
+    {
+        auto j = nlohmann::json::parse(sent[0].body.begin(), sent[0].body.end());
+        CHECK(j["contents"][0]["parts"][0]["inline_data"]["data"] == Base64(wav));
+        CHECK(j["systemInstruction"]["parts"][0]["text"].get<std::string>().find("2026-12-13 19:30") != std::string::npos);
+        CHECK(j["generationConfig"]["responseMimeType"] == "application/json");
+        CHECK(sent[0].headers[1].second == "gk");
+    }
+    CHECK(hist.size() == 1);
+
+    // OpenAI hears, Claude answers, with the earlier turn as context
+    c.speech = Provider::OpenAI;
+    c.answer = Provider::Claude;
+    sent.clear();
+    replies = {R"({"text":"A jutro?"})", R"({"content":[{"type":"text","text":"Jutro też."}]})"};
+    r = a.Ask(c, wav, hist, fake, "");
+    CHECK(r.error.empty() && r.question == "A jutro?" && r.answer == "Jutro też.");
+    CHECK(sent.size() == 2 && sent[0].url == "https://api.openai.com/v1/audio/transcriptions" &&
+          sent[1].url == "https://api.anthropic.com/v1/messages");
+    {
+        std::string body(sent[0].body.begin(), sent[0].body.end());
+        CHECK(body.find("gpt-4o-mini-transcribe") != std::string::npos && body.find("RIFF") != std::string::npos);
+        auto j = nlohmann::json::parse(sent[1].body.begin(), sent[1].body.end());
+        CHECK(j["messages"].size() == 3 && j["messages"][0]["content"] == "Która godzina?" && j["messages"][2]["content"] == "A jutro?");
+    }
+    CHECK(hist.size() == 2);
+
+    // OpenAI answers a typed question; errors come back readable
+    c.answer = Provider::OpenAI;
+    replies = {R"({"choices":[{"message":{"content":"Tak."}}]})"};
+    r = a.AskText(c, "Czy?", hist, fake, "");
+    CHECK(r.answer == "Tak.");
+    Http failing = [](const HttpRequest&) {
+        HttpResponse o;
+        o.status = 401;
+        std::string b = R"({"error":{"message":"Incorrect API key"}})";
+        o.body.assign(b.begin(), b.end());
+        return o;
+    };
+    r = a.AskText(c, "Czy?", hist, failing, "");
+    CHECK(r.answer.empty() && r.error == "HTTP 401: Incorrect API key");
+    replies = {R"({"text":""})"};
+    r = a.Ask(c, wav, hist, fake, "");
+    CHECK(r.error == "nothing was heard");
+}
+
 static Bytes ReadFile(const std::filesystem::path& p) {
     std::ifstream f(p, std::ios::binary);
     return Bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -406,6 +573,9 @@ int main(int argc, char** argv) {
     TestHealth();
     TestV2();
     TestSessionHealth();
+    TestMusic();
+    TestAssistant();
+    TestAssistantBackends();
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }
