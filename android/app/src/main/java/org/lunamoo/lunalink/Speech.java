@@ -52,6 +52,7 @@ final class Speech {
         main.post(() -> {
             main.removeCallbacks(Speech::stopHoldIfIdle);
             if (on) {
+                warmUp();
                 startHold();
                 main.postDelayed(Speech::stopHoldIfIdle, 90000);  // in case the conversation never finishes
             } else stopHoldIfIdle();
@@ -81,6 +82,11 @@ final class Speech {
                     @Override public boolean onMediaButtonEvent(Intent i) {
                         KeyEvent k = i.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
                         long now = android.os.SystemClock.elapsedRealtime();
+                        if (k != null && k.getAction() == KeyEvent.ACTION_DOWN) {
+                            int kc = k.getKeyCode();
+                            if (kc == KeyEvent.KEYCODE_MEDIA_PAUSE || kc == KeyEvent.KEYCODE_MEDIA_STOP) setSilence(false);
+                            else if (kc == KeyEvent.KEYCODE_MEDIA_PLAY) setSilence(true);
+                        }
                         if (k != null && k.getAction() == KeyEvent.ACTION_DOWN && now - lastKeyLog > 2000) {
                             lastKeyLog = now;
                             log("assistant: media key " + KeyEvent.keyCodeToString(k.getKeyCode())
@@ -88,8 +94,8 @@ final class Speech {
                         }
                         return true;
                     }
-                    @Override public void onPlay() { log("assistant: the watch asked to play (held back)"); }
-                    @Override public void onPause() {}
+                    @Override public void onPlay() { setSilence(true); }
+                    @Override public void onPause() { setSilence(false); }
                 });
             }
             session.setPlaybackState(new PlaybackState.Builder()
@@ -113,6 +119,21 @@ final class Speech {
         }
     }
 
+    // Behaves like a player to the watch: its pause pauses LunaLink's silence, its play resumes it.
+    private static void setSilence(boolean play) {
+        try {
+            if (silence != null) {
+                if (play) silence.play();
+                else silence.pause();
+            }
+            if (session != null)
+                session.setPlaybackState(new PlaybackState.Builder()
+                    .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE)
+                    .setState(play ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, 0, play ? 1f : 0f).build());
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static void stopHoldIfIdle() {
         if (player == null) stopHold();
     }
@@ -128,11 +149,21 @@ final class Speech {
         }
     }
 
+    // Starts the text-to-speech engine early, so the answer is not held up by it.
+    private static void warmUp() {
+        LunaLinkActivity a = LunaLinkActivity.instance();
+        if (a != null && tts == null) speakNow(a, null, null);
+    }
+
     /** Called from native code. lang: "pl", "en", ... (empty: the phone's language). */
     static void speak(String text, String lang) {
         LunaLinkActivity a = LunaLinkActivity.instance();
         if (a == null) return;
-        main.post(() -> {
+        main.post(() -> speakNow(a, text, lang));
+    }
+
+    private static void speakNow(LunaLinkActivity a, String text, String lang) {
+        {
             if (tts == null) {
                 pendingText = text;
                 pendingLang = lang;
@@ -152,8 +183,8 @@ final class Speech {
                 });
                 return;
             }
-            if (ready) say(a.getApplicationContext(), text, lang);
-        });
+            if (ready && text != null) say(a.getApplicationContext(), text, lang);
+        }
     }
 
     private static File file(Context c) { return new File(c.getCacheDir(), "answer.wav"); }
@@ -190,7 +221,8 @@ final class Speech {
             if (ty == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || ty == 26 || ty == 27) media = d;
             if (ty == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) call = d;
         }
-        boolean viaCall = media == null && call != null && route(am, call);
+        // the watch's call link only ever reached the phone's earpiece; its media link is the one it speaks on
+        boolean viaCall = false;
         log("speaking the answer via " + (media != null ? "Bluetooth media audio" : viaCall ? "Bluetooth call audio"
             : "the phone's speaker") + "; outputs: " + outs);
         AudioDeviceInfo target = media != null ? media : viaCall ? call : null;

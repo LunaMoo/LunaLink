@@ -305,4 +305,15 @@ Result Assistant::Ask(const Config& c, const Bytes& wav, std::vector<Turn>& hist
     return Answer(c, res, history, http, system);
 }
 
+std::string Assistant::Transcribe(const Config& c, const Bytes& wav, const Http& http, std::string& error) const {
+    Provider speech = c.speech == Provider::Claude ? Provider::Gemini : c.speech;
+    HttpResponse r = speech == Provider::Gemini ? http(GeminiRequest(c, &wav, {}, {}, SystemPrompt(c, ""), true))
+                                                : http(OpenAITranscription(c, wav, speech));
+    return ForWatch(ReplyText(speech, r, error));
+}
+
+bool LiveTranscription(const Config& c) {
+    return c.speech == Provider::Groq || c.speech == Provider::OpenAI;
+}
+
 }  // namespace ll::assistant

@@ -49,10 +49,12 @@ private:
         Bytes wav;          // spoken question...
         std::string text;   // ...or typed
         bool fromWatch = false;
+        bool questionShown = false;  // the live text already ended with what was heard
     };
 
     void Loop();
     void AiLoop();
+    void PartialLoop();  // live text while the watch listens
     void Handle(const Incoming& in);
     void SendMusic(const platform::Media& m);
     void Answer(const Job& j);
@@ -69,6 +71,7 @@ private:
     // event thread only
     ai::Voice voice_;
     bool musicOn_ = false;
+    size_t partialAt_ = 0;  // samples of speech when live text was last asked for
     Bytes lastMusic_;
 
     // shared, under m_
@@ -84,8 +87,14 @@ private:
     bool playingBeforeAi_ = false;
     std::chrono::steady_clock::time_point guardUntil_{};
     std::condition_variable aiCv_;
+    // live text: the speech so far, waiting to be transcribed; what came back last; the listening round
+    std::vector<int16_t> partialPcm_;
+    bool partialWanted_ = false, partialBusy_ = false, questionDone_ = false;
+    std::string lastPartial_;
+    int round_ = 0;
+    bool partialFailed_ = false;
 
-    std::thread loop_, ai_;
+    std::thread loop_, ai_, partial_;
 };
 
 }  // namespace ll

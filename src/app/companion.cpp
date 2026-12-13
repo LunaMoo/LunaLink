@@ -1,4 +1,5 @@
 #include "companion.h"
+#include <algorithm>
 
 #include <chrono>
 #include <ctime>
@@ -20,6 +21,7 @@ std::string LocalTime(const char* fmt) {
 Companion::Companion(WatchSession& s, Transport& t, LogFn log) : s_(s), t_(t), log_(std::move(log)) {
     loop_ = std::thread([this] { Loop(); });
     ai_ = std::thread([this] { AiLoop(); });
+    partial_ = std::thread([this] { PartialLoop(); });
 }
 
 Companion::~Companion() {
@@ -31,6 +33,7 @@ Companion::~Companion() {
     aiCv_.notify_all();
     if (loop_.joinable()) loop_.join();
     if (ai_.joinable()) ai_.join();
+    if (partial_.joinable()) partial_.join();
 }
 
 void Companion::OnWatchEvent(const Incoming& in) {
@@ -95,7 +98,7 @@ void Companion::AskText(const std::string& question) {
         std::lock_guard<std::mutex> l(m_);
         jobs_.push_back({{}, question, false});
     }
-    aiCv_.notify_one();
+    aiCv_.notify_all();
 }
 
 // ---------------------------------------------------------------- event thread
@@ -234,6 +237,12 @@ void Companion::Handle(const Incoming& in) {
             if (!playingBeforeAi_) platform::HoldMedia(true);
         } else if (ev == ai::Voice::Event::Started) {
             log_("assistant: listening");
+            partialAt_ = 0;
+            std::lock_guard<std::mutex> l(m_);
+            ++round_;
+            lastPartial_.clear();
+            questionDone_ = false;
+            partialWanted_ = false;
         } else if (ev == ai::Voice::Event::Ended) {
             char b[96];
             std::snprintf(b, sizeof b, "assistant: %.1f s of speech, %d packets lost", voice_.Pcm().size() / 16000.0,
@@ -241,9 +250,22 @@ void Companion::Handle(const Incoming& in) {
             log_(b);
             {
                 std::lock_guard<std::mutex> l(m_);
-                jobs_.push_back({ai::Wav(voice_.Pcm()), {}, true});
+                ++round_;  // live text still on its way is stale now
+                partialWanted_ = false;
+                jobs_.push_back({ai::Wav(voice_.Pcm()), {}, true, questionDone_});
             }
-            aiCv_.notify_one();
+            aiCv_.notify_all();
+        } else if (voice_.Recording() && r[0] == 0x11 && r[1] == 0x02 &&
+                   voice_.Pcm().size() >= partialAt_ + 16000) {
+            // every second of speech, show the watch what was heard so far (as realme Link does); the watch
+            // waits for that text, and its end, before it takes the answer
+            std::lock_guard<std::mutex> l(m_);
+            if (!partialBusy_ && !questionDone_ && assistant::LiveTranscription(config_)) {
+                partialAt_ = voice_.Pcm().size();
+                partialPcm_ = voice_.Pcm();
+                partialWanted_ = true;
+                aiCv_.notify_all();
+            }
         }
         return;
     }
@@ -268,6 +290,73 @@ void Companion::AiLoop() {
         Answer(j);
         std::lock_guard<std::mutex> l(m_);
         thinking_ = false;
+    }
+}
+
+// The last 0.6 s is quiet next to the loudest moment so far: the speaker has stopped.
+static bool QuietTail(const std::vector<int16_t>& pcm) {
+    const size_t block = 1600, tail = 9600;
+    if (pcm.size() < tail + 2 * block) return false;
+    double loudest = 0, end = 0;
+    for (size_t i = 0; i + block <= pcm.size(); i += block) {
+        double e = 0;
+        for (size_t k = i; k < i + block; ++k) e += double(pcm[k]) * pcm[k];
+        e /= block;
+        loudest = std::max(loudest, e);
+        if (i >= pcm.size() - tail) end = std::max(end, e);
+    }
+    return end < loudest * 0.06;  // about 12 dB below the voice
+}
+
+void Companion::PartialLoop() {
+    for (;;) {
+        std::vector<int16_t> pcm;
+        assistant::Config c;
+        int round;
+        {
+            std::unique_lock<std::mutex> l(m_);
+            aiCv_.wait(l, [&] { return quit_ || partialWanted_; });
+            if (quit_) return;
+            pcm = std::move(partialPcm_);
+            partialWanted_ = false;
+            partialBusy_ = true;
+            c = config_;
+            round = round_;
+        }
+        std::string error;
+        std::string text = assistant::Assistant().Transcribe(c, ai::Wav(pcm), platform::Http, error);
+        bool quiet = QuietTail(pcm);
+        bool send = false, end = false;
+        std::string failure;
+        {
+            std::lock_guard<std::mutex> l(m_);
+            partialBusy_ = false;
+            if (round == round_ && !questionDone_ && !text.empty()) {
+                end = quiet && text == lastPartial_;  // nothing new and silence: the question is complete
+                send = end || text != lastPartial_;
+                lastPartial_ = text;
+                if (end) questionDone_ = true;
+            }
+            if (!error.empty() && !partialFailed_) {
+                partialFailed_ = true;
+                failure = error;
+            }
+        }
+        if (!failure.empty()) log_("assistant: live text failed: " + failure);
+        if (!send) continue;
+        auto out = [&](ai::TextStatus st) {
+            for (auto& p : ai::TextPayloads(ai::Question, st, text)) {
+                s_.SendV3(ai::kCmdText, p);
+                std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            }
+        };
+        if (end) {
+            log_("assistant: heard \"" + text + "\"; ending the question");
+            out(ai::Final);
+            out(ai::Done);  // the watch stops listening on this
+        } else {
+            out(ai::Partial);
+        }
     }
 }
 
@@ -318,7 +407,7 @@ void Companion::Answer(const Job& j) {
             std::this_thread::sleep_for(std::chrono::milliseconds(40));
         }
     };
-    if (!res.question.empty()) {
+    if (!res.question.empty() && !j.questionShown) {
         send(ai::Question, ai::Final, res.question);
         send(ai::Question, ai::Done, res.question);
     }

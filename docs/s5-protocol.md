@@ -63,7 +63,14 @@ stress and HRV (values match what realme Link printed).
 | watch → phone | `07 71 02` | the user stopped; phone answers `07 71` |
 | watch → phone | `11 03 n u16` | recording ends, repeated; phone answers `11 03 01`, later ones `11 03 04` |
 | phone → watch | v3 `0x20` | `0 | error | type | packets | index | len u16 | 4×0 | status | 9×0 | UTF-8 text`; type 1 what was heard (status 1 partial, 2 final, 3 done), type 2 the answer; the watch acks `00 00 01` |
-| phone → watch | `06 70 00 nn 00` | sent after some answers; meaning unknown, LunaLink leaves it out |
+| phone → watch | `06 70 00 nn 00` | right after the answer: about how many seconds reading it aloud takes |
+
+realme Link's order (2026-12-13 trace): while the watch records, the phone streams what it has heard so far
+about twice a second (type 1, status 1). When the speaker stops, the phone sends that text with status 2 and
+then 3; only then does the watch send `07 71 02` and `11 03`. The answer (type 2) follows within a second, then
+`06 70`. Meanwhile the watch brings up its Bluetooth media audio link (A2DP) by itself, pausing what plays, and
+the answer is read aloud over it; the link drops when the assistant closes. Without the live text the watch
+shows only "Słucham..." and closes on its own.
 
 ## Other commands seen 2026-12-13 (not built yet)
 

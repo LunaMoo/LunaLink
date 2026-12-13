@@ -63,7 +63,11 @@ public:
     // A typed question (the app's test button).
     Result AskText(const Config& c, const std::string& question, std::vector<Turn>& history, const Http& http,
                    const std::string& now) const;
+    // Only what was said (for the live text the watch shows while it listens). Empty with error set on failure.
+    std::string Transcribe(const Config& c, const Bytes& wav, const Http& http, std::string& error) const;
 };
+// Whether Transcribe is quick enough to show live text (a dedicated speech-to-text service).
+bool LiveTranscription(const Config& c);
 
 // Pieces, public for tests.
 std::string Base64(const Bytes& b);
