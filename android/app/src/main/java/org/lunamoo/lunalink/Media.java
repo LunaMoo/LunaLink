@@ -72,10 +72,13 @@ final class Media {
         MediaController best = null;
         if (list != null) {
             for (MediaController c : list) {
+                if (ctx != null && ctx.getPackageName().equals(c.getPackageName())) continue;  // LunaLink's own
                 PlaybackState s = c.getPlaybackState();
                 if (s != null && s.getState() == PlaybackState.STATE_PLAYING) { best = c; break; }
             }
-            if (best == null && !list.isEmpty()) best = list.get(0);
+            if (best == null)
+                for (MediaController c : list)
+                    if (ctx == null || !ctx.getPackageName().equals(c.getPackageName())) { best = c; break; }
         }
         use(best);
     }
@@ -105,7 +108,8 @@ final class Media {
         if (controller == null && am != null) {
             // No notification access: Android still says whether something plays, which is enough for the
             // watch to show its music screen and send its buttons (they reach the player as media keys).
-            boolean active = am.isMusicActive();
+            // while LunaLink plays its own silence or answer, that is what Android hears; not the music
+            boolean active = !Speech.holding() && am.isMusicActive();
             everPlayed |= active;
             if (active || everPlayed) {
                 state = active ? 1 : 2;
@@ -205,6 +209,7 @@ final class Media {
                      : key == 5 ? KeyEvent.KEYCODE_MEDIA_NEXT : 0;
             Context ac = LunaLinkActivity.instance();
             if (code == 0 || ac == null) return;
+            if (Speech.holding()) return;  // the key would only reach LunaLink's own assistant session
             AudioManager am = (AudioManager) ac.getSystemService(Context.AUDIO_SERVICE);
             am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
             am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));

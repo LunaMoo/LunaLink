@@ -151,7 +151,10 @@ void Companion::SendMusic(const platform::Media& m) {
         guard = !playingBeforeAi_ && std::chrono::steady_clock::now() < guardUntil_;
     }
     if (guard && m.state == music::Playing) {
-        log_("assistant: the watch started the music player; pausing it");
+        static auto lastLog = std::chrono::steady_clock::time_point{};
+        auto now = std::chrono::steady_clock::now();
+        if (now - lastLog > std::chrono::seconds(3)) log_("assistant: the watch started the music player; pausing it");
+        lastLog = now;
         platform::MediaCommand(2, 0);
     }
     if (!t_.Connected()) return;

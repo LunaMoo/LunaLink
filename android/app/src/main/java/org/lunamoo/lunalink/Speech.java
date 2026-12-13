@@ -42,6 +42,10 @@ final class Speech {
     private static MediaPlayer player;
 
     private static void log(String s) { Ble.nativeOnLog(s); }
+    private static long lastKeyLog;
+
+    /** LunaLink is the phone's media player right now (its own silence or answer is what plays). */
+    static boolean holding() { return silence != null || player != null; }
 
     /** Called from native code: true when the watch's assistant opens, false when it is over. */
     static void hold(boolean on) {
@@ -63,9 +67,12 @@ final class Speech {
                 session.setCallback(new MediaSession.Callback() {
                     @Override public boolean onMediaButtonEvent(Intent i) {
                         KeyEvent k = i.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
-                        if (k != null && k.getAction() == KeyEvent.ACTION_DOWN)
-                            log("assistant: the watch sent media key " + KeyEvent.keyCodeToString(k.getKeyCode())
-                                + " over Bluetooth (held back)");
+                        long now = android.os.SystemClock.elapsedRealtime();
+                        if (k != null && k.getAction() == KeyEvent.ACTION_DOWN && now - lastKeyLog > 2000) {
+                            lastKeyLog = now;
+                            log("assistant: media key " + KeyEvent.keyCodeToString(k.getKeyCode())
+                                + " (held back)");
+                        }
                         return true;
                     }
                     @Override public void onPlay() { log("assistant: the watch asked to play (held back)"); }
