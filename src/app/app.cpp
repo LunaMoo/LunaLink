@@ -20,6 +20,7 @@
 #include "health.h"
 #include "i18n.h"
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "imgui_stdlib.h"
 #include "iwf.h"
 #include "platform.h"
@@ -138,6 +139,53 @@ void PostSync() {
         });
         g.healthVersion++;
     });
+}
+
+// ---------------------------------------------------------------- touch scrolling
+// Dear ImGui scrolls with a wheel or the scrollbar; on a phone the content follows the finger instead, and keeps
+// gliding after a flick. Once a press moves far enough it becomes a scroll and no longer clicks what it started on.
+struct TouchScroll {
+    ImGuiWindow* target = nullptr;
+    bool dragging = false;
+    float velocity = 0;  // pixels per second, after release
+    bool Moving() const { return dragging || std::fabs(velocity) > 1; }
+} g_touch;
+
+void UpdateTouchScroll() {
+    ImGuiContext& c = *GImGui;
+    ImGuiIO& io = c.IO;
+    TouchScroll& t = g_touch;
+    float dt = std::max(io.DeltaTime, 1.0f / 240);
+    if (ImGui::IsMouseClicked(0)) {
+        t.target = nullptr;
+        t.dragging = false;
+        t.velocity = 0;
+        for (ImGuiWindow* w = c.HoveredWindow; w; w = w->ParentWindow)
+            if (w->ScrollMax.y > 0) {
+                t.target = w;
+                break;
+            }
+    }
+    if (!t.target) return;
+    if (ImGui::IsMouseDown(0)) {
+        bool typing = c.ActiveId != 0 && c.ActiveId == c.InputTextState.ID;
+        if (!t.dragging && !typing && std::fabs(ImGui::GetMouseDragDelta(0).y) > Em() * 0.6f) {
+            t.dragging = true;
+            ImGui::ClearActiveID();  // the button under the finger must not fire on release
+        }
+        if (t.dragging) {
+            ImGui::SetScrollY(t.target, t.target->Scroll.y - io.MouseDelta.y);
+            float v = -io.MouseDelta.y / dt;
+            t.velocity = t.velocity * 0.6f + v * 0.4f;  // smoothed, for the flick
+        }
+        return;
+    }
+    if (t.dragging) t.dragging = false;  // released: glide on with t.velocity
+    if (std::fabs(t.velocity) > 1) {
+        ImGui::SetScrollY(t.target, t.target->Scroll.y + t.velocity * dt);
+        t.velocity *= std::exp(-4.0f * dt);
+        if (std::fabs(t.velocity) < 20) t.velocity = 0;
+    }
 }
 
 // ---------------------------------------------------------------- top bar
@@ -660,7 +708,7 @@ void AppInit() {
 bool AppBusy() {
     std::lock_guard<std::mutex> l(g.m);
     return g.scanning || g.link == LinkState::Connecting || (g.session && g.session->Status().busy) ||
-           (g.companion && g.companion->Thinking());
+           (g.companion && g.companion->Thinking()) || g_touch.Moving();
 }
 
 bool AppBack() {
@@ -736,6 +784,7 @@ void AppFrame() {
     }
     g.switchTo.reset();
     ImGui::End();
+    if (platform::Mobile()) UpdateTouchScroll();
 }
 
 }  // namespace ll
