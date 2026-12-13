@@ -52,6 +52,16 @@ android {
         }
     }
 
+    // Two builds of the same app. Play Protect blocks installing a sideloaded app that declares a notification
+    // listener, so the standard build leaves it out: the watch's music buttons still work (media keys), only
+    // "now playing" on the watch needs it. The full build adds it, for installing with adb or with Play
+    // Protect's app scan turned off.
+    flavorDimensions = ['access']
+    productFlavors {
+        standard { dimension 'access' }
+        full { dimension 'access' }
+    }
+
     buildTypes {
         release {
             minifyEnabled false

@@ -62,7 +62,7 @@ struct State {
     std::unique_ptr<Companion> companion;
     assistant::Config aiEdit;  // the Assistant tab edits a copy; Save applies it
     std::string aiQuestion;
-    bool mediaAccess = false;
+    bool mediaAccess = false, mediaSupported = false;
     double mediaAccessChecked = -10;
 } g;
 
@@ -204,11 +204,14 @@ void DrawWatch() {
     if (platform::Mobile()) {
         double t = ImGui::GetTime();
         if (t - g.mediaAccessChecked > 2) {
-            g.mediaAccess = platform::HasMediaAccess();
+            g.mediaSupported = platform::MediaSupported();
+            g.mediaAccess = g.mediaSupported && platform::HasMediaAccess();
             g.mediaAccessChecked = t;
         }
         ImGui::SeparatorText(T("Music"));
-        if (!g.mediaAccess) {
+        if (!g.mediaSupported) {
+            ImGui::TextWrapped("%s", T("The watch's music buttons control the phone's player. Showing the song on the watch needs the full build of LunaLink (notification access, which Play Protect blocks for apps installed from a file)."));
+        } else if (!g.mediaAccess) {
             ImGui::TextWrapped("%s", T("To show what the phone plays on the watch and use the watch's music buttons, LunaLink needs notification access."));
             if (WideButton(T("Allow access"))) platform::AskMediaAccess();
         } else {

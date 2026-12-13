@@ -116,10 +116,10 @@ Transport& BleTransport() { return g_transport; }
 void PickFile() { CallVoid(g_activity, "pickFile", "()V"); }
 bool Mobile() { return true; }
 
-bool HasMediaAccess() {
+static bool MediaBool(const char* name) {
     JNIEnv* env = Env();
     if (!env || !g_media) return false;
-    jmethodID m = env->GetStaticMethodID(g_media, "hasAccess", "()Z");
+    jmethodID m = env->GetStaticMethodID(g_media, name, "()Z");
     if (!m) {
         env->ExceptionClear();
         return false;
@@ -131,6 +131,8 @@ bool HasMediaAccess() {
     }
     return r;
 }
+bool MediaSupported() { return MediaBool("supported"); }
+bool HasMediaAccess() { return MediaBool("hasAccess"); }
 void AskMediaAccess() { CallVoid(g_media, "askAccess", "()V"); }
 void MediaRefresh() { CallVoid(g_media, "refresh", "()V"); }
 void MediaCommand(int key, int value) { CallVoid(g_media, "command", "(II)V", jint(key), jint(value)); }

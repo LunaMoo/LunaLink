@@ -49,6 +49,7 @@ std::string DataDir();        // where settings live, ends with a separator
 bool Mobile();
 
 // Music of other apps. Needs notification access, which only the user can grant in system settings.
+bool MediaSupported();  // false: this build leaves notification access out
 bool HasMediaAccess();
 void AskMediaAccess();  // opens the system screen
 void MediaRefresh();    // a fresh Callbacks::onMedia soon

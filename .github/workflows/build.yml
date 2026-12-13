@@ -76,8 +76,9 @@ jobs:
       - name: Collect
         run: |
           mkdir -p apk-out
-          cp android/app/build/outputs/apk/release/*.apk apk-out/LunaLink-android.apk
-          unzip -l apk-out/LunaLink-android.apk | grep -E "arm64-v8a/lib(main|SDL2)\.so"
+          cp android/app/build/outputs/apk/standard/release/*.apk apk-out/LunaLink-android.apk
+          cp android/app/build/outputs/apk/full/release/*.apk apk-out/LunaLink-android-full.apk
+          for a in apk-out/*.apk; do unzip -l $a | grep -E "arm64-v8a/lib(main|SDL2)\.so"; done
       - uses: actions/upload-artifact@v4
         with:
           name: LunaLink-android
@@ -96,7 +97,7 @@ jobs:
       - name: Name the files
         run: |
           mkdir out
-          cp dist/LunaLink-android/LunaLink-android.apk out/
+          cp dist/LunaLink-android/LunaLink-android.apk dist/LunaLink-android/LunaLink-android-full.apk out/
           cp dist/LunaLink-windows/LunaLink.exe out/LunaLink-windows.exe
           cp dist/LunaLink-linux/LunaLink out/LunaLink-linux
       - uses: softprops/action-gh-release@v2

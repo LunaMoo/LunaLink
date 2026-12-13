@@ -43,15 +43,5 @@
             android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
 
-        <!-- notification access: music sessions of other apps (and later, notifications for the watch) -->
-        <service
-            android:name="org.lunamoo.lunalink.MediaListener"
-            android:label="LunaLink"
-            android:exported="true"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
     </application>
 </manifest>

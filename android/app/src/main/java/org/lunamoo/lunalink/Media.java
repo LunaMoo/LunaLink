@@ -128,6 +128,18 @@ final class Media {
 
     // ---------------------------------------------------------------- called from native code (any thread)
 
+    /** false in the standard build, which leaves notification access out (see app/build.gradle). */
+    static boolean supported() {
+        LunaLinkActivity a = LunaLinkActivity.instance();
+        if (a == null) return false;
+        try {
+            a.getPackageManager().getServiceInfo(new ComponentName(a, MediaListener.class), 0);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     static boolean hasAccess() {
         LunaLinkActivity a = LunaLinkActivity.instance();
         if (a == null) return false;

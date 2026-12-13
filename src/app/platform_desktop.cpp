@@ -26,6 +26,7 @@ void Disconnect() {}
 Transport& BleTransport() { return g_none; }
 void PickFile() {}  // desktop UI asks for a path instead (app.cpp)
 bool Mobile() { return false; }
+bool MediaSupported() { return false; }
 bool HasMediaAccess() { return false; }
 void AskMediaAccess() {}
 void MediaRefresh() {}
