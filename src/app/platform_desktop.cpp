@@ -2,6 +2,8 @@
 #if !defined(__ANDROID__)
 #include <SDL.h>
 
+#include <fstream>
+
 #include "platform.h"
 
 namespace ll::platform {
@@ -25,6 +27,11 @@ void Connect(const std::string&) {}
 void Disconnect() {}
 Transport& BleTransport() { return g_none; }
 void PickFile() {}  // desktop UI asks for a path instead (app.cpp)
+void SaveFile(const std::string& name, const Bytes& data) {
+    std::string path = DataDir() + name;
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+    if (g_cb.onLog) g_cb.onLog("saved " + path);
+}
 bool Mobile() { return false; }
 bool MediaSupported() { return false; }
 bool HasMediaAccess() { return false; }

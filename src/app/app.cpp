@@ -8,7 +8,9 @@
 #include <cstdio>
 #include <ctime>
 #include <deque>
+#include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -21,8 +23,10 @@
 #include "i18n.h"
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "imgui_internal.h"
 #include "imgui_stdlib.h"
 #include "iwf.h"
+#include "texture.h"
 #include "platform.h"
 #include "session.h"
 
@@ -42,6 +46,7 @@ struct State {
     std::deque<std::string> log;
     std::optional<std::pair<std::string, Bytes>> picked;
     bool freshConnect = false;
+    bool libraryChanged = false;
 
     // UI thread only
     std::unique_ptr<WatchSession> session;
@@ -61,6 +66,18 @@ struct State {
     nlohmann::json dayData;
 
     std::unique_ptr<Companion> companion;
+
+    // faces kept on the phone (every face LunaLink installs): previews and "save to device"
+    std::vector<std::string> library;
+    bool libraryRead = false;
+    struct Thumb {
+        ImTextureID tex = ImTextureID(0);
+        int w = 0, h = 0;
+        bool tried = false;
+    };
+    std::map<std::string, Thumb> thumbs;
+    std::string bigPreview;      // face shown large
+    std::string confirmForget;   // library face waiting for "Delete from the phone?"
     assistant::Config aiEdit;  // the Assistant tab edits a copy; Save applies it
     std::string aiQuestion;
     bool mediaAccess = false, mediaSupported = false;
@@ -109,6 +126,52 @@ void Connect(const Device& d) {
     platform::Connect(d.address);
 }
 
+// ---------------------------------------------------------------- face library (on the phone)
+std::string LibraryDir() { return platform::DataDir() + "faces/"; }
+
+Bytes ReadAll(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    return Bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+void ReadLibrary() {
+    namespace fs = std::filesystem;
+    g.library.clear();
+    std::error_code ec;
+    for (auto& e : fs::directory_iterator(LibraryDir(), ec))
+        if (e.path().extension() == ".iwf") g.library.push_back(e.path().filename().string());
+    std::sort(g.library.begin(), g.library.end());
+    g.libraryRead = true;
+}
+
+bool InLibrary(const std::string& face) {
+    if (!g.libraryRead) ReadLibrary();
+    return std::find(g.library.begin(), g.library.end(), face) != g.library.end();
+}
+
+void DropThumb(const std::string& face) {
+    auto it = g.thumbs.find(face);
+    if (it == g.thumbs.end()) return;
+    if (it->second.tex) FreeTexture(it->second.tex);
+    g.thumbs.erase(it);
+}
+
+// The preview texture of a face in the library (decoded once).
+const State::Thumb* Thumbnail(const std::string& face) {
+    if (!InLibrary(face)) return nullptr;
+    State::Thumb& t = g.thumbs[face];
+    if (!t.tried) {
+        t.tried = true;
+        Picture p;
+        if (FacePreview(ReadAll(LibraryDir() + face), p)) {
+            t.tex = MakeTexture(p.rgba.data(), p.w, p.h);
+            t.w = p.w;
+            t.h = p.h;
+        }
+    }
+    return t.tex ? &t : nullptr;
+}
+
 void InstallFile(const std::string& name, Bytes data) {
     g.switchTo = Tab::Faces;
     auto shared = std::make_shared<Bytes>(std::move(data));
@@ -116,8 +179,15 @@ void InstallFile(const std::string& name, Bytes data) {
         FaceUpload u = PrepareFace(name, *shared);
         for (auto& l : u.log) Log(l);
         s.InstallFace(u.name, u.lz, u.originalSize);
+        std::error_code ec;  // keep a copy: previews, saving, installing again later
+        std::filesystem::create_directories(LibraryDir(), ec);
+        std::ofstream(LibraryDir() + u.name, std::ios::binary)
+            .write(reinterpret_cast<const char*>(u.archive.data()), std::streamsize(u.archive.size()));
+        std::lock_guard<std::mutex> l(g.m);
+        g.libraryChanged = true;
     });
 }
+
 
 // Everything a fresh connection needs: battery and firmware, the clock, faces, health data.
 void PostSync() {
@@ -512,22 +582,68 @@ void DrawFaces() {
             ImGui::Text("%s %d / %d", T("Slots used:"), int(st.faces.size()), cmd::kFaceSlots);
         }
         ImGui::Separator();
+        float thumb = Em() * 4;
+        auto preview = [&](const std::string& f) {
+            const State::Thumb* t = Thumbnail(f);
+            if (t) {
+                float sc = std::min(thumb / t->w, thumb / t->h);
+                ImGui::Image(ImTextureRef(t->tex), ImVec2(t->w * sc, t->h * sc));
+                if (ImGui::IsItemClicked()) g.bigPreview = f;
+            } else {
+                ImGui::Dummy(ImVec2(thumb, thumb));  // installed elsewhere: the watch cannot send pictures back
+            }
+        };
         for (auto& f : st.faces) {
             ImGui::PushID(f.c_str());
-            ImGui::AlignTextToFramePadding();
+            ImGui::BeginGroup();
+            preview(f);
+            ImGui::EndGroup();
+            ImGui::SameLine();
+            ImGui::BeginGroup();
             ImGui::TextUnformatted(f.c_str());
-            float bw = Em() * 5.5f;
-            ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - bw * 2 - ImGui::GetStyle().ItemSpacing.x);
             ImGui::BeginDisabled(!connected || st.busy);
-            if (ImGui::Button(T("Show"), ImVec2(bw, 0)))
+            if (ImGui::Button(T("Show")))
                 g.session->Post(std::string(T("Switching to")) + " " + f, [f](WatchSession& s) {
                     s.FaceCommand(cmd::kFaceSet, f);
+                    Log("now showing " + f);
                 });
             ImGui::SameLine();
-            if (ImGui::Button(T("Delete"), ImVec2(bw, 0))) g.confirmDelete = f;
+            if (ImGui::Button(T("Delete"))) g.confirmDelete = f;
             ImGui::EndDisabled();
+            if (InLibrary(f)) {
+                ImGui::SameLine();
+                if (ImGui::Button(T("Save"))) platform::SaveFile(f, ReadAll(LibraryDir() + f));
+            }
+            ImGui::EndGroup();
             ImGui::PopID();
         }
+        // faces kept on the phone but not on the watch
+        if (!g.libraryRead) ReadLibrary();
+        bool any = false;
+        for (auto& f : g.library) {
+            if (std::find(st.faces.begin(), st.faces.end(), f) != st.faces.end()) continue;
+            if (!any) {
+                ImGui::SeparatorText(T("On the phone"));
+                any = true;
+            }
+            ImGui::PushID(("lib" + f).c_str());
+            ImGui::BeginGroup();
+            preview(f);
+            ImGui::EndGroup();
+            ImGui::SameLine();
+            ImGui::BeginGroup();
+            ImGui::TextUnformatted(f.c_str());
+            ImGui::BeginDisabled(!connected || st.busy);
+            if (ImGui::Button(T("Install"))) InstallFile(f, ReadAll(LibraryDir() + f));
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (ImGui::Button(T("Save"))) platform::SaveFile(f, ReadAll(LibraryDir() + f));
+            ImGui::SameLine();
+            if (ImGui::Button(T("Delete"))) g.confirmForget = f;
+            ImGui::EndGroup();
+            ImGui::PopID();
+        }
+        ImGui::TextDisabled("%s", T("Previews and saving work for faces installed with LunaLink: the watch cannot send a face back."));
         if (connected && !st.facesKnown && !st.busy) ImGui::TextDisabled("%s", T("Tap Refresh to read the faces from the watch."));
     } else {
         ImGui::TextWrapped("%s", T("Pack a face folder (.zip) into the .iwf.lz the watch takes. Path:"));
@@ -565,6 +681,40 @@ void DrawFaces() {
         ImGui::SameLine();
         if (ImGui::Button(T("Cancel"), ImVec2(Em() * 6, 0))) {
             g.confirmDelete.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    if (!g.confirmForget.empty()) ImGui::OpenPopup("##forget");
+    if (ImGui::BeginPopupModal("##forget", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
+        ImGui::Text("%s %s?", T("Delete from the phone"), g.confirmForget.c_str());
+        if (ImGui::Button(T("Delete"), ImVec2(Em() * 6, 0))) {
+            std::error_code ec;
+            std::filesystem::remove(LibraryDir() + g.confirmForget, ec);
+            DropThumb(g.confirmForget);
+            ReadLibrary();
+            g.confirmForget.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(T("Cancel"), ImVec2(Em() * 6, 0))) {
+            g.confirmForget.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    if (!g.bigPreview.empty()) ImGui::OpenPopup("##preview");
+    if (ImGui::BeginPopupModal("##preview", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
+        if (const State::Thumb* t = Thumbnail(g.bigPreview)) {
+            float side = std::min(ImGui::GetMainViewport()->WorkSize.x, ImGui::GetMainViewport()->WorkSize.y) * 0.75f;
+            float sc = std::min(side / t->w, side / t->h);
+            ImGui::Image(ImTextureRef(t->tex), ImVec2(t->w * sc, t->h * sc));
+        }
+        ImGui::TextUnformatted(g.bigPreview.c_str());
+        if (ImGui::Button(T("Close"), ImVec2(-1, 0)) || (ImGui::IsMouseReleased(0) && !ImGui::IsWindowHovered())) {
+            g.bigPreview.clear();
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
@@ -712,6 +862,11 @@ bool AppBusy() {
 }
 
 bool AppBack() {
+    if (!g.bigPreview.empty() || !g.confirmForget.empty()) {
+        g.bigPreview.clear();
+        g.confirmForget.clear();
+        return true;
+    }
     if (!g.confirmDelete.empty()) {
         g.confirmDelete.clear();
         return true;
@@ -738,6 +893,13 @@ void AppFrame() {
             picked.swap(g.picked);
             fresh = g.freshConnect;
             g.freshConnect = false;
+            if (g.libraryChanged) {
+                g.libraryChanged = false;
+                for (auto& [k, t] : g.thumbs)
+                    if (t.tex) FreeTexture(t.tex);
+                g.thumbs.clear();
+                ReadLibrary();
+            }
         }
         if (fresh) {
             if (g.tab == Tab::Watch) g.switchTo = Tab::Health;

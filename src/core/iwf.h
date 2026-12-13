@@ -38,10 +38,21 @@ PackResult PackFaceTree(const FileTree& tree);
 struct FaceUpload {
     std::string name;     // applied name, e.g. "IceGrid.iwf"
     Bytes lz;             // sent bytes
+    Bytes archive;        // the .iwf itself (kept on the phone for previews and saving)
     uint32_t originalSize = 0;
     std::vector<std::string> log;
 };
 FaceUpload PrepareFace(const std::string& fileName, const Bytes& contents);  // throws std::runtime_error
+
+// The face's own preview picture, decoded to RGBA (the watch's RAW picture formats: LZ4 RGB565 LE + A8,
+// or RGB565 BE + 4-bit alpha). false when the archive has none.
+struct Picture {
+    int w = 0, h = 0;
+    std::vector<uint8_t> rgba;
+};
+bool DecodePicture(const Bytes& member, Picture& out);
+Bytes EncodePictureForTest(const std::string& name, const uint8_t* rgba, int w, int h, bool hasAlpha);
+bool FacePreview(const Bytes& archive, Picture& out);
 
 // "IceGrid_slim (1).zip" -> "IceGrid_slim_1.iwf": the watch keys faces by this name, so keep it plain ASCII.
 std::string FaceNameFromFile(const std::string& fileName);

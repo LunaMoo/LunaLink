@@ -19,6 +19,8 @@ public class LunaLinkActivity extends SDLActivity {
 
     private static final int REQ_PICK = 4101;
     private static final int REQ_BLUETOOTH = 4102;
+    private static final int REQ_SAVE = 4103;
+    private static byte[] pendingSave;
     private static LunaLinkActivity instance;
     /** The native library is loaded (SDL does it in onCreate): Java may call native methods. */
     static volatile boolean nativeReady = false;
@@ -72,9 +74,43 @@ public class LunaLinkActivity extends SDLActivity {
         });
     }
 
+    /** Called from native code: the system "save as" screen; the bytes go to the place the user picks. */
+    static void saveFile(String name, byte[] data) {
+        LunaLinkActivity a = instance;
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            pendingSave = data;
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("application/octet-stream");
+            i.putExtra(Intent.EXTRA_TITLE, name);
+            try {
+                a.startActivityForResult(i, REQ_SAVE);
+            } catch (Throwable t) {
+                Ble.nativeOnLog("no save screen: " + t);
+            }
+        });
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_SAVE) {
+            byte[] bytes = pendingSave;
+            pendingSave = null;
+            if (resultCode != RESULT_OK || data == null || data.getData() == null || bytes == null) return;
+            Uri uri = data.getData();
+            new Thread(() -> {
+                try (java.io.OutputStream out = getContentResolver().openOutputStream(uri)) {
+                    if (out == null) throw new java.io.IOException("cannot open");
+                    out.write(bytes);
+                    Ble.nativeOnLog("saved " + displayName(uri));
+                } catch (Throwable t) {
+                    Ble.nativeOnLog("saving: " + t);
+                }
+            }, "save").start();
+            return;
+        }
         if (requestCode != REQ_PICK || resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         new Thread(() -> {

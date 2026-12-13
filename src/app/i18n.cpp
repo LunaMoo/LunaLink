@@ -16,6 +16,11 @@ struct Eq {
 using Table = std::unordered_map<const char*, const char*, Key, Eq>;
 
 const Table kPolish = {
+    {"Close", "Zamknij"},
+    {"Delete from the phone", "Usunąć z telefonu"},
+    {"Install", "Zainstaluj"},
+    {"On the phone", "Zapisane w telefonie"},
+    {"Previews and saving work for faces installed with LunaLink: the watch cannot send a face back.", "Podgląd i zapis działają dla tarcz zainstalowanych przez LunaLink: zegarek nie potrafi odesłać tarczy do telefonu."},
     {"The watch's music buttons control the phone's player. Showing the song on the watch needs the full build of LunaLink (notification access, which Play Protect blocks for apps installed from a file).", "Przyciski muzyki na zegarku sterują odtwarzaczem w telefonie. Pokazywanie utworu na zegarku wymaga pełnej wersji LunaLink (dostęp do powiadomień, który Play Protect blokuje w aplikacjach instalowanych z pliku)."},
     {"Allow access", "Zezwól na dostęp"},
     {"Answers", "Odpowiada"},

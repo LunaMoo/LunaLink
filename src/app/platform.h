@@ -43,6 +43,7 @@ void Connect(const std::string& address);
 void Disconnect();
 Transport& BleTransport();
 void PickFile();              // result through Callbacks::onFile
+void SaveFile(const std::string& name, const Bytes& data);  // Android: "save as" screen; desktop: next to the data dir
 std::string Language();       // "pl", "en", ...
 std::string DataDir();        // where settings live, ends with a separator
 bool Mobile();

@@ -267,17 +267,92 @@ FaceUpload PrepareFace(const std::string& fileName, const Bytes& contents) {
         PackResult r = PackFaceTree(ReadFaceZip(contents));
         u.lz = std::move(r.lz);
         u.originalSize = uint32_t(r.archive.size());
+        u.archive = std::move(r.archive);
         u.log = std::move(r.log);
     } else if (IsIwfArchive(contents)) {
         u.lz = FastLzPack(contents);
         u.originalSize = uint32_t(contents.size());
+        u.archive = contents;
     } else {
         Bytes archive = FastLzUnpack(contents);  // throws when it isn't a packed face either
         if (!IsIwfArchive(archive)) throw std::runtime_error("unpacked data is not a face archive");
         u.lz = contents;
         u.originalSize = uint32_t(archive.size());
+        u.archive = std::move(archive);
     }
     return u;
+}
+
+Bytes EncodePictureForTest(const std::string& name, const uint8_t* rgba, int w, int h, bool hasAlpha) {
+    return EncodePicture(name, rgba, w, h, hasAlpha);
+}
+
+bool DecodePicture(const Bytes& m, Picture& out) {
+    if (m.size() < 16 || std::memcmp(m.data(), "RAW\0", 4) != 0) return false;
+    int w = int(GetU16LE(&m[4])), h = int(GetU16LE(&m[6]));
+    bool alpha = m[9] == kAlpha;
+    uint32_t trailer = GetU32LE(&m[12]);
+    size_t n = size_t(w) * h;
+    if (!n || n > 4096u * 4096u) return false;
+    out.w = w;
+    out.h = h;
+    out.rgba.assign(n * 4, 255);
+    auto put = [&](size_t i, uint16_t v) {
+        out.rgba[i * 4] = uint8_t(((v >> 11) & 31) * 255 / 31);
+        out.rgba[i * 4 + 1] = uint8_t(((v >> 5) & 63) * 255 / 63);
+        out.rgba[i * 4 + 2] = uint8_t((v & 31) * 255 / 31);
+    };
+    Bytes body(m.begin() + 16, m.end());
+    if (trailer == 0 && body.size() == n * 2) {  // plain BE565
+        for (size_t i = 0; i < n; i++) put(i, uint16_t(body[i * 2] << 8 | body[i * 2 + 1]));
+        return true;
+    }
+    if (trailer == 0) {  // LZ4 of LE565 (+ A8)
+        int step = alpha ? 3 : 2;
+        Bytes plane;
+        try {
+            plane = Lz4Decompress(body, n * step);
+        } catch (const std::exception&) {
+            return false;
+        }
+        if (plane.size() < n * step) return false;
+        for (size_t i = 0; i < n; i++) {
+            put(i, uint16_t(plane[i * step] | plane[i * step + 1] << 8));
+            if (alpha) out.rgba[i * 4 + 3] = plane[i * step + 2];
+        }
+        return true;
+    }
+    if (body.size() < n * 2) return false;  // BE565 + 4-bit alpha after it
+    for (size_t i = 0; i < n; i++) put(i, uint16_t(body[i * 2] << 8 | body[i * 2 + 1]));
+    int half = w / 2;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < half * 2; x++) {
+            size_t k = n * 2 + size_t(y) * half + (x >> 1);
+            if (k >= body.size()) return true;
+            uint8_t a = (x & 1) ? uint8_t(body[k] << 4) : uint8_t(body[k] & 0xF0);
+            out.rgba[(size_t(y) * w + x) * 4 + 3] = uint8_t(a | a >> 4);
+        }
+    return true;
+}
+
+bool FacePreview(const Bytes& archive, Picture& out) {
+    std::vector<IwfMember> members;
+    try {
+        members = ReadIwfArchive(archive);
+    } catch (const std::exception&) {
+        return false;
+    }
+    std::string want = "preview";
+    for (auto& m : members)
+        if (m.name == "iwf.json") {
+            auto j = nlohmann::json::parse(m.data.begin(), m.data.end(), nullptr, false);
+            if (j.is_object() && j.contains("preview") && j["preview"].is_string()) want = j["preview"];
+        }
+    for (auto& m : members)
+        if (m.name == want && DecodePicture(m.data, out)) return true;
+    for (auto& m : members)
+        if (m.name.compare(0, 7, "preview") == 0 && DecodePicture(m.data, out)) return true;
+    return false;
 }
 
 }  // namespace ll

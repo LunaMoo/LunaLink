@@ -245,6 +245,7 @@ void WatchSession::FaceCommand(uint8_t operate, const std::string& name) {
     std::copy_n(name.begin(), std::min(name.size(), cmd::kFaceNameField), field.begin());
     Append(p, field);
     V3Frame r = Request(cmd::kFace, p);
+    log_(std::string(operate == cmd::kFaceSet ? "show " : "delete ") + name + ": watch replied " + Hex(r.payload, 8));
     if (r.payload.empty() || r.payload[0] != 0)
         throw std::runtime_error("the watch refused (code " + std::to_string(r.payload.empty() ? -1 : r.payload[0]) + ")");
 }

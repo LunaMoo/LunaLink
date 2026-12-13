@@ -112,6 +112,16 @@ void Connect(const std::string& address) {
 void Disconnect() { CallVoid(g_ble, "disconnect", "()V"); }
 Transport& BleTransport() { return g_transport; }
 void PickFile() { CallVoid(g_activity, "pickFile", "()V"); }
+void SaveFile(const std::string& name, const Bytes& data) {
+    JNIEnv* env = Env();
+    if (!env) return;
+    jstring n = env->NewStringUTF(name.c_str());
+    jbyteArray a = env->NewByteArray(jsize(data.size()));
+    env->SetByteArrayRegion(a, 0, jsize(data.size()), reinterpret_cast<const jbyte*>(data.data()));
+    CallVoid(g_activity, "saveFile", "(Ljava/lang/String;[B)V", n, a);
+    env->DeleteLocalRef(n);
+    env->DeleteLocalRef(a);
+}
 bool Mobile() { return true; }
 
 static bool MediaBool(const char* name) {

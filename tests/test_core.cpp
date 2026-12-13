@@ -553,6 +553,37 @@ static void TestAssistantBackends() {
     CHECK(r.error == "nothing was heard");
 }
 
+// ---- previews: a face archive's preview decodes back to its pixels (all three picture formats)
+static void TestPreview() {
+    const int w = 6, h = 4;
+    std::vector<uint8_t> rgba(w * h * 4);
+    for (int i = 0; i < w * h; i++) {
+        rgba[i * 4] = uint8_t(i * 10);
+        rgba[i * 4 + 1] = uint8_t(255 - i * 8);
+        rgba[i * 4 + 2] = uint8_t(i * 3);
+        rgba[i * 4 + 3] = uint8_t(i * 11);
+    }
+    for (const char* name : {"preview_24bit", "bkground", "plain"}) {
+        bool alpha = std::string(name) != "plain";
+        Bytes enc = EncodePictureForTest(name, rgba.data(), w, h, alpha);
+        Picture p;
+        CHECK(DecodePicture(enc, p) && p.w == w && p.h == h);
+        bool close = true;
+        for (int i = 0; i < w * h && close; i++) {
+            for (int c = 0; c < 3; c++) close &= std::abs(int(p.rgba[i * 4 + c]) - rgba[i * 4 + c]) <= 8;
+            if (alpha) close &= std::abs(int(p.rgba[i * 4 + 3]) - rgba[i * 4 + 3]) <= 17;
+        }
+        CHECK(close);
+        if (!close) std::printf("  picture %s differs\n", name);
+    }
+    std::string json = R"({"preview":"preview_24bit"})";
+    Bytes arch = BuildIwfArchive({{"iwf.json", Bytes(json.begin(), json.end())},
+                                  {"preview_24bit", EncodePictureForTest("preview_24bit", rgba.data(), w, h, true)}});
+    Picture p;
+    CHECK(FacePreview(arch, p) && p.w == w);
+    CHECK(PrepareFace("x.iwf", arch).archive == arch);
+}
+
 static Bytes ReadFile(const std::filesystem::path& p) {
     std::ifstream f(p, std::ios::binary);
     return Bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -584,6 +615,7 @@ int main(int argc, char** argv) {
         {"TestMusic", TestMusic},
         {"TestAssistant", TestAssistant},
         {"TestAssistantBackends", TestAssistantBackends},
+        {"TestPreview", TestPreview},
     };
     for (auto& t : tests) {
         std::printf("%s\n", t.first);
