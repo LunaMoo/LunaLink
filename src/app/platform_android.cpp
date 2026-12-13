@@ -47,7 +47,7 @@ std::string Str(JNIEnv* env, jstring s) {
 Bytes Arr(JNIEnv* env, jbyteArray a) {
     if (!a) return {};
     jsize n = env->GetArrayLength(a);
-    Bytes b(size_t(n));
+    Bytes b(static_cast<size_t>(n));
     if (n) env->GetByteArrayRegion(a, 0, n, reinterpret_cast<jbyte*>(b.data()));
     return b;
 }
