@@ -47,7 +47,10 @@ if(NOT libsbc_POPULATED)
 endif()
 add_library(lunalink_sbc STATIC ${libsbc_SOURCE_DIR}/src/sbc.c ${libsbc_SOURCE_DIR}/src/bits.c)
 target_include_directories(lunalink_sbc PUBLIC ${libsbc_SOURCE_DIR}/include)
-set_target_properties(lunalink_sbc PROPERTIES C_STANDARD 11 POSITION_INDEPENDENT_CODE ON)
+set_target_properties(lunalink_sbc PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+    target_compile_options(lunalink_sbc PRIVATE /FI${CMAKE_CURRENT_SOURCE_DIR}/src/core/sbc_msvc.h)
+endif()
 
 # ---------------------------------------------------------------- protocol core (no UI, no platform code)
 add_library(lunalink_core STATIC
@@ -59,6 +62,7 @@ add_library(lunalink_core STATIC
     src/core/third_party.cpp
     ${miniz_SOURCE_DIR}/miniz.c
 )
+set_target_properties(lunalink_core PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)  # msbc.c includes sbc.h (alignas)
 target_include_directories(lunalink_core PUBLIC src/core PRIVATE ${miniz_SOURCE_DIR} ${stb_SOURCE_DIR})
 target_link_libraries(lunalink_core PUBLIC nlohmann_json::nlohmann_json lunalink_sbc)
 find_package(Threads REQUIRED)
