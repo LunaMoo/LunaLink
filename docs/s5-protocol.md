@@ -1,0 +1,58 @@
+# Realme Watch S5 protocol notes
+
+What LunaLink knows about the watch's protocol, from realme Link logs (clib traces) of a Realme Watch S5
+on Glyphix OS 2.6.8. "Confirmed" means LunaLink's code builds or parses it and a test checks it
+against a captured frame. Everything else is a reading of captures that still needs a test on the watch.
+
+## Framing
+
+- **v3 frame**: `33 DA AD DA AD 01 | len u16 LE (frame size - 3) | cmd u16 | nseq u16 | payload | CRC16/CCITT-FALSE LE`
+  over everything after the first byte. Confirmed.
+- **Long frames**: every packet after the first starts with an extra `0x33` that is not part of the frame.
+  Seen directly in the 2026-12-13 log, where continuation packets of heart rate replies were traced on
+  their own (`33 00 51 47 FF 00 ...`). Confirmed (both directions).
+- **v2 commands**: `cmd key ...`, no framing; the reply is 20 bytes starting with the same two bytes.
+- **D1**: file transfer (faces, mini apps, AGPS). Packets reach 973 bytes of data at a high MTU.
+
+## Connection
+
+| Command | Meaning | Status |
+| --- | --- | --- |
+| `02 01` | device info: id u16, firmware, mode, battery state (0 normal, 1 charging, 2 full, 3 low), battery % | confirmed |
+| `02 05` | battery: type, voltage u16, state, % | seen |
+| `03 01` | set time: year u16, month, day, hour, min, sec, weekday (Mon = 0), 4 × 0, UTC offset as int16 h*100+m | confirmed |
+
+## Health (v3 `0x04`)
+
+See `src/core/health.h`. Request `operate type day offset u16`; day 1 is the newest, then 0 while the stop
+reply's last common byte is 1. Order: 01 SpO₂, 02 stress, 05 workouts, 06 swimming, 08 daily activity,
+09 sleep, 0B noise, 0E plan, 11 HRV, 03 heart rate. Confirmed for activity, sleep, heart rate, SpO₂,
+stress and HRV (values match what realme Link printed).
+
+- Heart rate: start and steps in **seconds** since midnight; pairs `(step, bpm)`; `(FF, 00)` only moves the clock.
+- SpO₂, stress, HRV, noise: the same pairs in **minutes**.
+- Sleep: stages 1 awake, 2 light, 3 deep, 4 REM (IDO numbering; 3/4 not yet confirmed against the watch's own screen).
+
+## Music (seen 2026-12-13, not built yet)
+
+- `06 01 00 00 00 00` music on / `06 01 01 00 00 00` off (realme Link events MUSIC_START 500 / MUSIC_STOP 501).
+- v3 `0x0A`, 139-byte payload, now playing:
+  `state | position s u16 | duration s u16 | title len u16 | title[64] | max volume | volume | artist len u16 | artist[64]`.
+  State 3 = nothing playing; a playing track was sent with state 2 (so 1/2 = play/pause is a guess to check).
+  Max volume 30, volume 10..16 seen.
+- v3 `0x4001`: list of music files stored on the watch (`10 00 00 00` count, `10 02 01 00` items).
+- Watch buttons → phone: **not captured yet**.
+
+## Other commands seen 2026-12-13 (not built yet)
+
+| Command | What it carries |
+| --- | --- |
+| v3 `0x3A` | weather: version 3, month/day/h/m/s, condition, current/max/min temperature as value + 100, humidity, sunrise/sunset, five days of (condition, max, min), city name twice |
+| v3 `0x3B` | world clock: cities with name, UTC offset and coordinates |
+| v3 `0x41` | alarms: `00 01` read, `00 02` write |
+| v3 `0x0FFF` | quick replies: list of (index, length, UTF-8 text) |
+| v3 `0x39` | contacts: (number, name) entries in packs |
+| v3 `0x62` | mini apps: `02 03` list, `02 02` delete by package name |
+| `06 04 00 00 00 00` | find watch (it rings) |
+| `03 26 AA/55` | find phone on/off; `03 2D AA/55` weather on/off; `03 2A` music on the watch |
+| `07 40` | watch → phone "data changed"; the phone answers by reading again |
