@@ -57,12 +57,39 @@ final class Speech {
     private static void say(Context c, String text, String lang) {
         Locale l = lang == null || lang.isEmpty() ? Locale.getDefault() : new Locale(lang);
         if (tts.isLanguageAvailable(l) >= TextToSpeech.LANG_AVAILABLE) tts.setLanguage(l);
-        boolean watch = route(c);
+        // The watch plays phone music on its speaker (Bluetooth media audio); when that link is up the answer
+        // goes the same way. Otherwise try its call audio link, and the phone's speaker as the last resort.
+        AudioManager am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
+        StringBuilder outs = new StringBuilder();
+        boolean media = false;
+        for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+            if (outs.length() > 0) outs.append(", ");
+            outs.append(typeName(d.getType())).append(' ').append(d.getProductName());
+            int ty = d.getType();
+            if (ty == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || ty == 26 || ty == 27) media = true;
+        }
+        boolean call = !media && route(c);
+        Ble.nativeOnLog("speaking the answer via " + (media ? "Bluetooth media audio" : call ? "Bluetooth call audio"
+            : "the phone's speaker (no Bluetooth audio link to the watch)") + "; outputs: " + outs);
         tts.setAudioAttributes(new AudioAttributes.Builder()
-            .setUsage(watch ? AudioAttributes.USAGE_VOICE_COMMUNICATION : AudioAttributes.USAGE_ASSISTANT)
+            .setUsage(media ? AudioAttributes.USAGE_MEDIA
+                : call ? AudioAttributes.USAGE_VOICE_COMMUNICATION : AudioAttributes.USAGE_ASSISTANT)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
-        // the Bluetooth call link needs a moment to open, or the first words are lost
-        main.postDelayed(() -> tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "lunalink-answer"), watch ? 900 : 0);
+        // a Bluetooth link needs a moment to wake, or the first words are lost
+        main.postDelayed(() -> tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "lunalink-answer"),
+            media || call ? 700 : 0);
+    }
+
+    private static String typeName(int t) {
+        switch (t) {
+            case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP: return "bt-media";
+            case AudioDeviceInfo.TYPE_BLUETOOTH_SCO: return "bt-call";
+            case AudioDeviceInfo.TYPE_BUILTIN_SPEAKER: return "speaker";
+            case AudioDeviceInfo.TYPE_BUILTIN_EARPIECE: return "earpiece";
+            case 26: return "ble-headset";
+            case 27: return "ble-speaker";
+            default: return "type" + t;
+        }
     }
 
     // Sends call audio to the Bluetooth hands-free device (the watch). false when there is none.
