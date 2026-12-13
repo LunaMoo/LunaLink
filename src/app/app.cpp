@@ -222,9 +222,6 @@ void DrawWatch() {
             else
                 ImGui::TextDisabled("%s", T("Nothing plays right now."));
         }
-        ImGui::SeparatorText(T("Camera"));
-        ImGui::TextWrapped("%s", T("The watch's camera button opens this camera; its shutter takes photos into DCIM/LunaLink."));
-        if (WideButton(T("Open the camera"))) platform::CameraOpen();
         ImGui::Separator();
     }
     std::vector<Device> devs;
@@ -647,9 +644,6 @@ void AppInit() {
     cb.onLog = [](const std::string& s) { Log(s); };
     cb.onMedia = [](const platform::Media& m) {
         if (g.companion) g.companion->OnMedia(m);
-    };
-    cb.onCamera = [](bool open) {
-        if (g.companion) g.companion->OnCamera(open);
     };
     g.session = std::make_unique<WatchSession>(platform::BleTransport(), [](const std::string& s) { Log(s); });
     g.companion = std::make_unique<Companion>(*g.session, platform::BleTransport(), [](const std::string& s) { Log(s); });

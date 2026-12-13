@@ -17,9 +17,6 @@ using Table = std::unordered_map<const char*, const char*, Key, Eq>;
 
 const Table kPolish = {
     {"The watch's music buttons control the phone's player. Showing the song on the watch needs the full build of LunaLink (notification access, which Play Protect blocks for apps installed from a file).", "Przyciski muzyki na zegarku sterują odtwarzaczem w telefonie. Pokazywanie utworu na zegarku wymaga pełnej wersji LunaLink (dostęp do powiadomień, który Play Protect blokuje w aplikacjach instalowanych z pliku)."},
-    {"Camera", "Aparat"},
-    {"Open the camera", "Otwórz aparat"},
-    {"The watch's camera button opens this camera; its shutter takes photos into DCIM/LunaLink.", "Przycisk aparatu na zegarku otwiera ten aparat, a jego spust robi zdjęcia do DCIM/LunaLink."},
     {"Allow access", "Zezwól na dostęp"},
     {"Answers", "Odpowiada"},
     {"Ask", "Zapytaj"},

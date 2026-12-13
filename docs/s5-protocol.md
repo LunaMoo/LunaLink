@@ -48,7 +48,9 @@ stress and HRV (values match what realme Link printed).
 - **Camera on the S5 (confirmed 2026-12-13):** the shutter does not use this protocol at all. The watch is also paired
   as a classic Bluetooth input device ("realme Watch S5 BT", profile "input device") and presses
   `KEYCODE_VOLUME_UP`, which any camera app in front takes as its shutter. realme Link never sends `06 02` in the
-  captured logs; after LunaLink sent it, the shutter also worked in the phone's own camera app.
+  captured logs, which is why the camera never worked with it: the watch only presses volume-up after `06 02 00`,
+  and stops after `06 02 01` (tested: closing LunaLink's camera screen stopped the shutter in the phone's own camera
+  app too). LunaLink sends `06 02 00` on every connection and never closes it, and has no camera screen of its own.
 - v3 `0x4001`: list of music files stored on the watch (`10 00 00 00` count, `10 02 01 00` items).
 
 ## Voice assistant (built: `src/core/ai.h`, `src/core/assistant.h`)

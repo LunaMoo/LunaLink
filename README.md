@@ -15,7 +15,8 @@ built from captures of realme Link's own traffic and confirmed on a real watch b
   sleep (stages, fell asleep / woke up), blood oxygen, stress, HRV, noise
 - Music: what the phone plays shows on the watch; the watch's previous / next / play / pause / volume control the phone
   (needs notification access)
-- Camera remote: the watch's camera button opens LunaLink's camera screen, its shutter takes photos into DCIM/LunaLink
+- Camera: the watch's camera shutter works with the phone's own camera app (the watch only sends it once the phone says
+  its camera is ready, which realme Link never does)
 - Voice assistant: the watch's voice button asks Gemini, OpenAI or Claude with your own API key; it hears with
   Gemini or OpenAI and answers in the language you spoke
 - Watch faces: list the 10 slots, show one, delete one, install from a `.zip` face folder, `.iwf` or `.iwf.lz`

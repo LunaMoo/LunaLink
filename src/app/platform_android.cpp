@@ -18,7 +18,6 @@ jclass g_ble = nullptr;       // global refs, looked up on the SDL thread (other
 jclass g_activity = nullptr;
 jclass g_media = nullptr;
 jclass g_net = nullptr;
-jclass g_camera = nullptr;
 std::atomic<bool> g_connected{false};
 std::atomic<bool> g_ready{false};  // Init done: callbacks may run
 std::atomic<int> g_mtu{23};
@@ -98,7 +97,6 @@ void Init(const Callbacks& cb) {
     g_activity = find("org/lunamoo/lunalink/LunaLinkActivity");
     g_media = find("org/lunamoo/lunalink/Media");
     g_net = find("org/lunamoo/lunalink/Net");
-    g_camera = find("org/lunamoo/lunalink/PhoneCamera");
     g_ready = true;
 }
 
@@ -136,9 +134,7 @@ bool HasMediaAccess() { return MediaBool("hasAccess"); }
 void AskMediaAccess() { CallVoid(g_media, "askAccess", "()V"); }
 void MediaRefresh() { CallVoid(g_media, "refresh", "()V"); }
 void MediaCommand(int key, int value) { CallVoid(g_media, "command", "(II)V", jint(key), jint(value)); }
-void CameraOpen() { CallVoid(g_camera, "open", "()V"); }
-void CameraShoot(int count) { CallVoid(g_camera, "shoot", "(I)V", jint(count)); }
-void CameraClose() { CallVoid(g_camera, "close", "()V"); }
+
 
 assistant::HttpResponse Http(const assistant::HttpRequest& r) {
     assistant::HttpResponse out;
@@ -236,10 +232,6 @@ JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_Media_nativeOnMedia(JNIEnv* env
     m.volume = vol;
     m.maxVolume = maxVol;
     if (g_ready && g_cb.onMedia) g_cb.onMedia(m);
-}
-
-JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_PhoneCamera_nativeOnCamera(JNIEnv*, jclass, jboolean open) {
-    if (g_ready && g_cb.onCamera) g_cb.onCamera(bool(open));
 }
 
 JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_LunaLinkActivity_nativeOnFile(JNIEnv* env, jclass, jstring name,

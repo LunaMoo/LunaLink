@@ -31,9 +31,7 @@ bool HasMediaAccess() { return false; }
 void AskMediaAccess() {}
 void MediaRefresh() {}
 void MediaCommand(int, int) {}
-void CameraOpen() {}
-void CameraShoot(int) {}
-void CameraClose() {}
+
 
 assistant::HttpResponse Http(const assistant::HttpRequest&) {
     assistant::HttpResponse r;

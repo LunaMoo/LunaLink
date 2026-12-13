@@ -30,7 +30,6 @@ public:
     void OnWatchEvent(const Incoming& in);
     void OnMedia(const platform::Media& m);
     void OnConnected();
-    void OnCamera(bool open);  // the phone's camera screen
 
     void SetAssistant(const assistant::Config& c);
     assistant::Config AssistantConfig() const;
@@ -41,10 +40,7 @@ public:
 
 private:
     struct Connected {};
-    struct Camera {
-        bool open;
-    };
-    using Item = std::variant<Incoming, platform::Media, Connected, Camera>;
+    using Item = std::variant<Incoming, platform::Media, Connected>;
     struct Job {
         Bytes wav;          // spoken question...
         std::string text;   // ...or typed
@@ -69,7 +65,6 @@ private:
     // event thread only
     ai::Voice voice_;
     bool musicOn_ = false;
-    bool cameraOpen_ = false;
     Bytes lastMusic_;
 
     // shared, under m_

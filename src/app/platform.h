@@ -33,7 +33,6 @@ struct Callbacks {
     std::function<void(const std::string& name, Bytes data)> onFile;     // a picked file (any thread)
     std::function<void(const std::string&)> onLog;                       // any thread
     std::function<void(const Media&)> onMedia;                           // any thread
-    std::function<void(bool open)> onCamera;                             // the camera screen opened / closed
 };
 
 void Init(const Callbacks& cb);
@@ -54,11 +53,6 @@ bool HasMediaAccess();
 void AskMediaAccess();  // opens the system screen
 void MediaRefresh();    // a fresh Callbacks::onMedia soon
 void MediaCommand(int key, int value);  // 1 play, 2 pause, 3 stop, 4 previous, 5 next, 15 volume (value: percent)
-
-// The camera screen the watch's shutter drives.
-void CameraOpen();
-void CameraShoot(int count);
-void CameraClose();
 
 // Blocking HTTPS for the assistant, from any thread but the UI's.
 assistant::HttpResponse Http(const assistant::HttpRequest& r);
