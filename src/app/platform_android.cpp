@@ -19,6 +19,7 @@ jclass g_activity = nullptr;
 jclass g_media = nullptr;
 jclass g_net = nullptr;
 jclass g_hc = nullptr;
+jclass g_storage = nullptr;
 std::atomic<bool> g_connected{false};
 std::atomic<bool> g_ready{false};  // Init done: callbacks may run
 std::atomic<int> g_mtu{23};
@@ -99,6 +100,7 @@ void Init(const Callbacks& cb) {
     g_media = find("org/lunamoo/lunalink/Media");
     g_net = find("org/lunamoo/lunalink/Net");
     g_hc = find("org/lunamoo/lunalink/HealthConnect");
+    g_storage = find("org/lunamoo/lunalink/Storage");
     g_ready = true;
 }
 
@@ -143,6 +145,32 @@ static bool StaticBool(jclass cls, const char* name) {
 }
 bool MediaSupported() { return StaticBool(g_media, "supported"); }
 bool HasMediaAccess() { return StaticBool(g_media, "hasAccess"); }
+std::string DataFolder() {
+    JNIEnv* env = Env();
+    if (!env || !g_storage) return {};
+    jmethodID m = env->GetStaticMethodID(g_storage, "folder", "()Ljava/lang/String;");
+    if (!m) {
+        env->ExceptionClear();
+        return {};
+    }
+    auto s = static_cast<jstring>(env->CallStaticObjectMethod(g_storage, m));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return {};
+    }
+    std::string r = Str(env, s);
+    if (s) env->DeleteLocalRef(s);
+    return r;
+}
+void PickDataFolder() { CallVoid(g_storage, "pick", "()V"); }
+void SyncDataFolder() { CallVoid(g_storage, "sync", "()V"); }
+void RemoveFromDataFolder(const std::string& rel) {
+    JNIEnv* env = Env();
+    if (!env) return;
+    jstring s = env->NewStringUTF(rel.c_str());
+    CallVoid(g_storage, "remove", "(Ljava/lang/String;)V", s);
+    env->DeleteLocalRef(s);
+}
 bool HealthConnectAvailable() { return StaticBool(g_hc, "available"); }
 bool HealthConnectGranted() { return StaticBool(g_hc, "granted"); }
 void HealthConnectAsk() { CallVoid(g_hc, "ask", "()V"); }
@@ -267,6 +295,10 @@ JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_Media_nativeOnMedia(JNIEnv* env
     m.volume = vol;
     m.maxVolume = maxVol;
     if (g_ready && g_cb.onMedia) g_cb.onMedia(m);
+}
+
+JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_Storage_nativeOnRestored(JNIEnv*, jclass, jint files) {
+    if (g_ready && g_cb.onRestored) g_cb.onRestored(int(files));
 }
 
 JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_LunaLinkActivity_nativeOnText(JNIEnv* env, jclass, jint id, jstring text) {

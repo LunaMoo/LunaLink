@@ -34,6 +34,7 @@ struct Callbacks {
     std::function<void(const std::string&)> onLog;                       // any thread
     std::function<void(const Media&)> onMedia;                           // any thread
     std::function<void(int id, const std::string& text)> onText;        // a native text dialog closed with OK
+    std::function<void(int files)> onRestored;                           // data came back from the data folder
 };
 
 void Init(const Callbacks& cb);
@@ -65,6 +66,13 @@ bool HealthConnectAvailable();
 bool HealthConnectGranted();
 void HealthConnectAsk();
 void HealthConnectWrite(const std::string& dayJson);  // one day of the health store plus "date"
+
+// A copy of the app's data (settings, health, faces) in a folder the user picks, which outlives an uninstall.
+// Picking it again after a reinstall brings the data back (Callbacks::onRestored).
+std::string DataFolder();                   // its name, "" when none is set
+void PickDataFolder();
+void SyncDataFolder();                      // after the app changed its files
+void RemoveFromDataFolder(const std::string& rel);  // after the app deleted one (path inside DataDir)
 
 // Blocking HTTPS for the assistant, from any thread but the UI's.
 assistant::HttpResponse Http(const assistant::HttpRequest& r);

@@ -39,6 +39,10 @@ void AskMediaAccess() {}
 void MediaRefresh() {}
 void MediaCommand(int, int) {}
 void EditText(int, const std::string&, const std::string&, int, const std::string&, const std::string&) {}
+std::string DataFolder() { return ""; }
+void PickDataFolder() {}
+void SyncDataFolder() {}
+void RemoveFromDataFolder(const std::string&) {}
 bool HealthConnectAvailable() { return false; }
 bool HealthConnectGranted() { return false; }
 void HealthConnectAsk() {}

@@ -46,6 +46,7 @@ struct State {
     std::deque<std::string> log;
     std::optional<std::pair<std::string, Bytes>> picked;
     std::map<int, std::string> edited;  // native text dialogs that closed with OK
+    int restored = -1;                  // files that came back from the data folder (-1: nothing happened)
     bool freshConnect = false;
     bool libraryChanged = false;
 
@@ -69,6 +70,8 @@ struct State {
     std::unique_ptr<Companion> companion;
     std::atomic<bool> healthConnect{false};  // write to Health Connect after every sync
     double hcChecked = -10;
+    std::string dataFolder, dataFolderNote;
+    double dataFolderChecked = -10;
     bool hcAvailable = false, hcGranted = false;
 
     // faces kept on the phone (every face LunaLink installs): previews and "save to device"
@@ -116,7 +119,15 @@ void LoadSettings() {
     if (!aj.contains("speechLanguage")) g.aiEdit.speechLanguage = platform::Language();
 }
 
+void SaveSettings();
+void SaveSettingsFile();
+
 void SaveSettings() {
+    SaveSettingsFile();
+    platform::SyncDataFolder();
+}
+
+void SaveSettingsFile() {
     nlohmann::json j = {{"watch", g.lastAddress}, {"watchName", g.lastName}, {"assistant", g.aiEdit.ToJson()},
                         {"healthConnect", g.healthConnect.load()}};
     std::ofstream(SettingsPath()) << j.dump(2);
@@ -191,6 +202,7 @@ void InstallFile(const std::string& name, Bytes data) {
         std::filesystem::create_directories(LibraryDir(), ec);
         std::ofstream(LibraryDir() + u.name, std::ios::binary)
             .write(reinterpret_cast<const char*>(u.archive.data()), std::streamsize(u.archive.size()));
+        platform::SyncDataFolder();
         std::lock_guard<std::mutex> l(g.m);
         g.libraryChanged = true;
     });
@@ -229,6 +241,7 @@ void PostSync() {
         g.healthVersion++;
         if (g.healthConnect && platform::HealthConnectGranted())
             for (auto& d : *days) WriteHealthConnect(d);
+        platform::SyncDataFolder();
     });
 }
 
@@ -361,6 +374,16 @@ void DrawWatch() {
             else
                 ImGui::TextDisabled("%s", T("Nothing plays right now."));
         }
+        ImGui::SeparatorText(T("Data folder"));
+        double now = ImGui::GetTime();
+        if (now - g.dataFolderChecked > 2) {
+            g.dataFolderChecked = now;
+            g.dataFolder = platform::DataFolder();
+        }
+        ImGui::TextWrapped("%s", T("Settings, health data and faces are also copied to a folder you pick. It stays when LunaLink is uninstalled: pick it again after reinstalling and everything comes back."));
+        if (!g.dataFolder.empty()) ImGui::TextDisabled("%s %s/LunaLink", T("Folder:"), g.dataFolder.c_str());
+        if (WideButton(g.dataFolder.empty() ? T("Pick a folder") : T("Change the folder"))) platform::PickDataFolder();
+        if (!g.dataFolderNote.empty()) ImGui::TextDisabled("%s", g.dataFolderNote.c_str());
         ImGui::Separator();
     }
     std::vector<Device> devs;
@@ -739,6 +762,7 @@ void DrawFaces() {
         if (ImGui::Button(T("Delete"), ImVec2(Em() * 6, 0))) {
             std::error_code ec;
             std::filesystem::remove(LibraryDir() + g.confirmForget, ec);
+            platform::RemoveFromDataFolder("faces/" + g.confirmForget);
             DropThumb(g.confirmForget);
             ReadLibrary();
             g.confirmForget.clear();
@@ -943,6 +967,10 @@ void AppInit() {
         g.picked = std::make_pair(name, std::move(data));
     };
     cb.onLog = [](const std::string& s) { Log(s); };
+    cb.onRestored = [](int files) {
+        std::lock_guard<std::mutex> l(g.m);
+        g.restored = files;
+    };
     cb.onText = [](int id, const std::string& text) {
         std::lock_guard<std::mutex> l(g.m);
         g.edited[id] = text;
@@ -1000,6 +1028,16 @@ void AppFrame() {
             picked.swap(g.picked);
             fresh = g.freshConnect;
             g.freshConnect = false;
+            if (g.restored >= 0) {
+                if (g.restored > 0) {  // settings, faces and health days from an earlier install
+                    LoadSettings();
+                    g.companion->SetAssistant(g.aiEdit);
+                    g.libraryChanged = true;
+                    g.healthVersion++;
+                }
+                g.dataFolderNote = g.restored > 0 ? std::to_string(g.restored) + " " + T("files restored from the folder.") : "";
+                g.restored = -1;
+            }
             if (g.libraryChanged) {
                 g.libraryChanged = false;
                 for (auto& [k, t] : g.thumbs)

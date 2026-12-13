@@ -131,6 +131,10 @@ public class LunaLinkActivity extends SDLActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == Storage.REQ_FOLDER) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) Storage.onPicked(this, data.getData());
+            return;
+        }
         if (requestCode == REQ_SAVE) {
             byte[] bytes = pendingSave;
             pendingSave = null;

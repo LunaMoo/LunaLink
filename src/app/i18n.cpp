@@ -16,6 +16,12 @@ struct Eq {
 using Table = std::unordered_map<const char*, const char*, Key, Eq>;
 
 const Table kPolish = {
+    {"Data folder", "Folder danych"},
+    {"Settings, health data and faces are also copied to a folder you pick. It stays when LunaLink is uninstalled: pick it again after reinstalling and everything comes back.", "Ustawienia, dane zdrowotne i tarcze są też kopiowane do wybranego folderu. Zostaje po odinstalowaniu LunaLink: po ponownej instalacji wybierz go znowu, a wszystko wróci."},
+    {"Folder:", "Folder:"},
+    {"Pick a folder", "Wybierz folder"},
+    {"Change the folder", "Zmień folder"},
+    {"files restored from the folder.", "plików przywrócono z folderu."},
     {"Spoken language (pl, en...; empty: detect)", "Język mowy (pl, en...; puste: wykrywaj)"},
     {"Health Connect (for Fit and other health apps) needs Android 14 or newer.", "Health Connect (dla Fit i innych aplikacji zdrowotnych) wymaga Androida 14 lub nowszego."},
     {"Connect to Health Connect", "Połącz z Health Connect"},
