@@ -58,9 +58,22 @@ final class Speech {
         });
     }
 
+    private static android.media.AudioDeviceCallback devWatch;
+
     private static void startHold() {
         LunaLinkActivity a = LunaLinkActivity.instance();
         if (a == null) return;
+        if (devWatch == null) {
+            devWatch = new android.media.AudioDeviceCallback() {
+                @Override public void onAudioDevicesAdded(AudioDeviceInfo[] ds) {
+                    for (AudioDeviceInfo d : ds) if (d.isSink()) log("audio output up: " + typeName(d.getType()) + " " + d.getProductName());
+                }
+                @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] ds) {
+                    for (AudioDeviceInfo d : ds) if (d.isSink()) log("audio output gone: " + typeName(d.getType()) + " " + d.getProductName());
+                }
+            };
+            ((AudioManager) a.getSystemService(Context.AUDIO_SERVICE)).registerAudioDeviceCallback(devWatch, main);
+        }
         try {
             if (session == null) {
                 session = new MediaSession(a.getApplicationContext(), "LunaLink assistant");
@@ -151,8 +164,23 @@ final class Speech {
         tts.synthesizeToFile(text, new Bundle(), file(c), "lunalink-answer");  // play() follows in onDone
     }
 
-    private static void play(Context c) {
+    private static void play(Context c) { play(c, 0); }
+
+    private static boolean hasMediaOut(AudioManager am) {
+        for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+            int ty = d.getType();
+            if (ty == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || ty == 26 || ty == 27) return true;
+        }
+        return false;
+    }
+
+    private static void play(Context c, int waited) {
         AudioManager am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
+        // the watch brings its media audio link up on its own when it wants sound; give it up to 3 s
+        if (!hasMediaOut(am) && waited < 12) {
+            main.postDelayed(() -> play(c, waited + 1), 250);
+            return;
+        }
         AudioDeviceInfo media = null, call = null;
         StringBuilder outs = new StringBuilder();
         for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
