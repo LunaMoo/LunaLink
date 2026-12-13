@@ -72,11 +72,16 @@ then 3; only then does the watch send `07 71 02` and `11 03`. The answer (type 2
 the answer is read aloud over it; the link drops when the assistant closes. Without the live text the watch
 shows only "Słucham..." and closes on its own.
 
+## Weather (built: `src/core/weather.h`, layout there)
+
+v3 `0x3A`, 208 bytes + the city name: time of the reading, IDO condition, temperatures + 100, humidity, UV,
+wind, sunrise/sunset, seven days of (condition, max, min), city name twice. LunaLink rebuilds realme Link's
+captured frame byte for byte (test `TestWeather`) and fills it from Open-Meteo.
+
 ## Other commands seen 2026-12-13 (not built yet)
 
 | Command | What it carries |
 | --- | --- |
-| v3 `0x3A` | weather: version 3, month/day/h/m/s, condition, current/max/min temperature as value + 100, humidity, sunrise/sunset, five days of (condition, max, min), city name twice |
 | v3 `0x3B` | world clock: cities with name, UTC offset and coordinates |
 | v3 `0x41` | alarms: `00 01` read, `00 02` write |
 | v3 `0x0FFF` | quick replies: list of (index, length, UTF-8 text) |

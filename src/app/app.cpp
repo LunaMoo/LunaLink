@@ -86,6 +86,7 @@ struct State {
     std::string bigPreview;      // face shown large
     std::string confirmForget;   // library face waiting for "Delete from the phone?"
     assistant::Config aiEdit;  // the Assistant tab edits a copy; Save applies it
+    std::string weatherCity;   // empty: no weather
     std::string aiQuestion;
     bool mediaAccess = false, mediaSupported = false;
     double mediaAccessChecked = -10;
@@ -114,6 +115,7 @@ void LoadSettings() {
     g.lastAddress = j.value("watch", "");
     g.healthConnect = j.value("healthConnect", false);
     g.lastName = j.value("watchName", "");
+    g.weatherCity = j.value("weatherCity", "");
     nlohmann::json aj = j.value("assistant", nlohmann::json::object());
     g.aiEdit = assistant::Config::FromJson(aj);
     if (!aj.contains("speechLanguage")) g.aiEdit.speechLanguage = platform::Language();
@@ -129,7 +131,7 @@ void SaveSettings() {
 
 void SaveSettingsFile() {
     nlohmann::json j = {{"watch", g.lastAddress}, {"watchName", g.lastName}, {"assistant", g.aiEdit.ToJson()},
-                        {"healthConnect", g.healthConnect.load()}};
+                        {"healthConnect", g.healthConnect.load()}, {"weatherCity", g.weatherCity}};
     std::ofstream(SettingsPath()) << j.dump(2);
 }
 
@@ -329,6 +331,27 @@ void DrawStatus() {
 }
 
 // ---------------------------------------------------------------- Watch tab
+bool TextField(const char* id, const char* title, std::string& value, int kind = 0, float height = 0);
+
+void DrawWeather() {
+    ImGui::SeparatorText(T("Weather"));
+    ImGui::TextWrapped("%s", T("Your city's forecast (Open-Meteo, free) goes to the watch's weather screen and to the assistant."));
+    std::string city = g.weatherCity;
+    bool changed = TextField("##city", T("City"), city) && city != g.weatherCity;
+    if (changed) g.weatherCity = city;
+    // on a phone the text comes back from a dialog in one piece; on a desktop, apply when typing ends
+    if ((changed && platform::Mobile()) || (!platform::Mobile() && ImGui::IsItemDeactivatedAfterEdit())) {
+        SaveSettings();
+        g.companion->SetWeatherCity(g.weatherCity, platform::Language());
+    }
+    if (g.weatherCity.empty()) ImGui::TextDisabled("%s", T("Type a city to turn weather on."));
+    else {
+        std::string st = g.companion->WeatherStatus();
+        ImGui::TextDisabled("%s", st.empty() ? T("Fetching...") : st.c_str());
+        if (WideButton(T("Refresh the weather"))) g.companion->RefreshWeather();
+    }
+}
+
 void DrawWatch() {
     if (!platform::HasBluetooth()) {
         ImGui::TextWrapped("%s", T("Bluetooth on this system comes in a later version. You can still pack faces on the Faces tab."));
@@ -374,6 +397,7 @@ void DrawWatch() {
             else
                 ImGui::TextDisabled("%s", T("Nothing plays right now."));
         }
+        DrawWeather();
         ImGui::SeparatorText(T("Data folder"));
         double now = ImGui::GetTime();
         if (now - g.dataFolderChecked > 2) {
@@ -795,7 +819,7 @@ void DrawFaces() {
 // ---------------------------------------------------------------- Assistant tab
 // A text field. On a phone it is a box that opens Android's own text dialog (paste works there); ImGui's field
 // elsewhere. kind: 0 one line, 1 a key (shown masked), 2 several lines.
-bool TextField(const char* id, const char* title, std::string& value, int kind = 0, float height = 0) {
+bool TextField(const char* id, const char* title, std::string& value, int kind, float height) {
     if (!platform::Mobile()) {
         ImGui::SetNextItemWidth(-1);
         if (kind == 2) return ImGui::InputTextMultiline(id, &value, ImVec2(-1, height > 0 ? height : Em() * 5));
@@ -991,6 +1015,7 @@ void AppInit() {
     g.session = std::make_unique<WatchSession>(platform::BleTransport(), [](const std::string& s) { Log(s); });
     g.companion = std::make_unique<Companion>(*g.session, platform::BleTransport(), [](const std::string& s) { Log(s); });
     g.companion->SetAssistant(g.aiEdit);
+    g.companion->SetWeatherCity(g.weatherCity, platform::Language());
     g.session->SetEventHandler([](const Incoming& in) {
         if (g.companion) g.companion->OnWatchEvent(in);
     });

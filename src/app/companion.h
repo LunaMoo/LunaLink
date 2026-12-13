@@ -14,6 +14,7 @@
 
 #include "ai.h"
 #include "assistant.h"
+#include "weather.h"
 #include "platform.h"
 #include "session.h"
 
@@ -42,6 +43,12 @@ public:
     std::optional<assistant::Config> TakeConfigUpdate();
     platform::Media NowPlaying() const;
 
+    // Weather for the watch and the assistant; empty city turns it off. Fetched now and every 30 minutes.
+    void SetWeatherCity(const std::string& city, const std::string& language);
+    void RefreshWeather();
+    std::optional<weather::Weather> CurrentWeather() const;
+    std::string WeatherStatus() const;
+
 private:
     struct Connected {};
     using Item = std::variant<Incoming, platform::Media, Connected>;
@@ -56,6 +63,7 @@ private:
     void Loop();
     void AiLoop();
     void PartialLoop();  // live text while the watch listens
+    void WeatherLoop();
     void Handle(const Incoming& in);
     void SendMusic(const platform::Media& m);
     void Answer(const Job& j);
@@ -97,7 +105,15 @@ private:
     int round_ = 0;
     bool partialFailed_ = false;
 
-    std::thread loop_, ai_, partial_;
+    // weather, under m_
+    std::string city_, cityLang_, placeFor_, place_;
+    double lat_ = 0, lon_ = 0;
+    std::optional<weather::Weather> weather_;
+    std::string weatherStatus_;
+    bool weatherWanted_ = false;
+    std::condition_variable weatherCv_;
+
+    std::thread loop_, ai_, partial_, weatherThread_;
 };
 
 }  // namespace ll

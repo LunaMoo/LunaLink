@@ -15,6 +15,7 @@
 #include "ai.h"
 #include "assistant.h"
 #include "health.h"
+#include "weather.h"
 #include "music.h"
 #include "msbc.h"
 #include "iwf.h"
@@ -629,6 +630,41 @@ static Bytes ReadFile(const std::filesystem::path& p) {
     return Bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 
+static void TestWeather() {
+    // realme Link, 2026-12-13 07:19 (Miasto): its frame, rebuilt from its values
+    weather::Weather w;
+    w.city = "Miasto";
+    w.month = 12; w.day = 13; w.hour = 7; w.minute = 19; w.second = 12; w.weekday = 0;
+    w.code = 1; w.now = -2; w.max = -1; w.min = -5; w.humidity = 75; w.uv = 0; w.wind = 8;
+    w.sunriseH = 7; w.sunriseM = 54; w.sunsetH = 15; w.sunsetM = 38;
+    int days[5][3] = {{2, -1, -5}, {0x12, 4, 3}, {3, 7, 1}, {2, 5, 1}, {2, 5, 2}};
+    for (auto& d : days) w.days.push_back({d[0], d[1], d[2]});
+    Bytes want = FromHex("33 DA AD DA AD 01 DD 00 3A 00 0F 00 03 0C 0D 07 13 0C 00 01 62 63 5F 00 00 00 00 4B 00 02 01 30 07 09 08 00 00 00 00 00 00 00 00 00 07 36 0F 26 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 4B 00 08 07 36 0F 26 02 63 5F 12 68 67 03 6B 65 02 69 65 02 69 66 00 00 00 00 00 00 02 00 00 00 00 00 00 00 00 00 09 4D 69 61 73 74 6F 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 02 63 5F 12 68 67 03 6B 65 02 69 65 02 69 66 00 00 00 00 00 00 4D 69 61 73 74 6F 3F 42");
+    CHECK(EncodeV3(weather::kCmd, 0x0F, weather::Payload(w)) == want);
+
+    // Open-Meteo's reply
+    std::string reply = R"({"current":{"time":"2026-12-14T00:15","temperature_2m":-0.6,"relative_humidity_2m":91,
+        "weather_code":71,"wind_speed_10m":11.2,"is_day":0},
+        "daily":{"time":["2026-12-14","2026-12-15","2026-12-16"],"weather_code":[73,3,0],
+        "temperature_2m_max":[1.4,2.6,3.1],"temperature_2m_min":[-2.2,-0.5,-3.0],
+        "sunrise":["2026-12-14T07:55","2026-12-15T07:56","2026-12-16T07:57"],
+        "sunset":["2026-12-14T15:38","2026-12-15T15:38","2026-12-16T15:38"],"uv_index_max":[0.4,0.6,0.5]}})";
+    weather::Weather f;
+    std::string error;
+    CHECK(weather::ParseForecast(Bytes(reply.begin(), reply.end()), f, error));
+    CHECK(f.month == 12 && f.day == 14 && f.hour == 0 && f.minute == 15 && f.weekday == 1);
+    CHECK(f.now == -1 && f.max == 1 && f.min == -2 && f.humidity == 91 && f.wind == 11 && f.code == 7);
+    CHECK(f.sunriseH == 7 && f.sunriseM == 55 && f.sunsetH == 15 && f.sunsetM == 38);
+    CHECK(f.days.size() == 2 && f.days[0].code == 3 && f.days[0].max == 3 && f.days[1].code == 1);
+    f.city = "Kraków";
+    CHECK(weather::Summary(f).find("Tuesday 2026-12-15") != std::string::npos);
+    std::string geo = R"({"results":[{"name":"Kraków","latitude":50.06143,"longitude":19.93658}]})";
+    double lat = 0, lon = 0;
+    std::string name;
+    CHECK(weather::ParseGeocode(Bytes(geo.begin(), geo.end()), lat, lon, name) && name == "Kraków" && lat > 50.0);
+    CHECK(weather::GeocodeRequest("Kraków", "pl").url.find("name=Krak%C3%B3w") != std::string::npos);
+}
+
 int main(int argc, char** argv) {
     if (argc == 3 && std::strcmp(argv[1], "--face") == 0) {  // pack a face folder and print what came out
         FileTree tree;
@@ -656,6 +692,7 @@ int main(int argc, char** argv) {
         {"TestAssistant", TestAssistant},
         {"TestAssistantBackends", TestAssistantBackends},
         {"TestPreview", TestPreview},
+        {"TestWeather", TestWeather},
     };
     for (auto& t : tests) {
         std::printf("%s\n", t.first);

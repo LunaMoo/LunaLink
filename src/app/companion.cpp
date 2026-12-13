@@ -49,6 +49,7 @@ Companion::Companion(WatchSession& s, Transport& t, LogFn log) : s_(s), t_(t), l
     loop_ = std::thread([this] { Loop(); });
     ai_ = std::thread([this] { AiLoop(); });
     partial_ = std::thread([this] { PartialLoop(); });
+    weatherThread_ = std::thread([this] { WeatherLoop(); });
 }
 
 Companion::~Companion() {
@@ -58,6 +59,8 @@ Companion::~Companion() {
     }
     cv_.notify_all();
     aiCv_.notify_all();
+    weatherCv_.notify_all();
+    if (weatherThread_.joinable()) weatherThread_.join();
     if (loop_.joinable()) loop_.join();
     if (ai_.joinable()) ai_.join();
     if (partial_.joinable()) partial_.join();
@@ -120,6 +123,91 @@ platform::Media Companion::NowPlaying() const {
     return media_;
 }
 
+void Companion::SetWeatherCity(const std::string& city, const std::string& language) {
+    {
+        std::lock_guard<std::mutex> l(m_);
+        if (city == city_ && language == cityLang_) return;
+        city_ = city;
+        cityLang_ = language;
+        weather_.reset();
+        weatherStatus_.clear();
+        weatherWanted_ = true;
+    }
+    weatherCv_.notify_all();
+}
+
+void Companion::RefreshWeather() {
+    {
+        std::lock_guard<std::mutex> l(m_);
+        weatherWanted_ = true;
+    }
+    weatherCv_.notify_all();
+}
+
+std::optional<weather::Weather> Companion::CurrentWeather() const {
+    std::lock_guard<std::mutex> l(m_);
+    return weather_;
+}
+
+std::string Companion::WeatherStatus() const {
+    std::lock_guard<std::mutex> l(m_);
+    return weatherStatus_;
+}
+
+void Companion::WeatherLoop() {
+    for (;;) {
+        std::string city, lang, placeFor;
+        double lat, lon;
+        {
+            std::unique_lock<std::mutex> l(m_);
+            weatherCv_.wait_for(l, std::chrono::minutes(30), [&] { return quit_ || weatherWanted_; });
+            if (quit_) return;
+            weatherWanted_ = false;
+            city = city_;
+            lang = cityLang_;
+            placeFor = placeFor_;
+            lat = lat_;
+            lon = lon_;
+        }
+        if (city.empty()) continue;
+        std::string place, error;
+        if (placeFor != city + "|" + lang) {  // look the place up once
+            auto r = platform::Http(weather::GeocodeRequest(city, lang));
+            if (r.status != 200 || !weather::ParseGeocode(r.body, lat, lon, place)) {
+                std::string msg = r.status == 200 ? T("City not found.") : T("No connection to the weather service.");
+                std::lock_guard<std::mutex> l(m_);
+                weatherStatus_ = msg;
+                continue;
+            }
+            std::lock_guard<std::mutex> l(m_);
+            placeFor_ = city + "|" + lang;
+            place_ = place;
+            lat_ = lat;
+            lon_ = lon;
+        }
+        auto r = platform::Http(weather::ForecastRequest(lat, lon));
+        weather::Weather w;
+        if (r.status != 200 || !weather::ParseForecast(r.body, w, error)) {
+            std::lock_guard<std::mutex> l(m_);
+            weatherStatus_ = std::string(T("No connection to the weather service.")) + (error.empty() ? "" : " " + error);
+            continue;
+        }
+        {
+            std::lock_guard<std::mutex> l(m_);
+            w.city = place_;
+            weather_ = w;
+            char b[160];
+            std::snprintf(b, sizeof b, "%s: %d °C, %d..%d °C (%02d:%02d)", w.city.c_str(), w.now, w.min, w.max, w.hour,
+                          w.minute);
+            weatherStatus_ = b;
+        }
+        if (t_.Connected()) {
+            s_.SendV3(weather::kCmd, weather::Payload(w));
+            log_("weather sent: " + w.city + ", " + std::to_string(w.now) + " °C, " + w.description);
+        }
+    }
+}
+
 void Companion::AskText(const std::string& question) {
     {
         std::lock_guard<std::mutex> l(m_);
@@ -155,6 +243,7 @@ void Companion::Loop() {
                 // "the phone's camera is ready": only then does the watch's camera shutter press volume-up
                 // (as a Bluetooth keyboard), which any camera app takes as its shutter. Never closed again.
                 s_.Send(music::CameraReady(true));
+                RefreshWeather();  // fresh, and sent to the watch
             }
         }
         // like realme Link: the position again every 5 s while something plays; also notices playback
@@ -427,6 +516,7 @@ void Companion::Answer(const Job& j) {
     } else {
         assistant::Assistant a;
         std::string now = LocalTime("%Y-%m-%d %H:%M, %A");
+        if (auto w = CurrentWeather()) c.instructions += "\n" + weather::Summary(*w);
         res = j.fromWatch ? a.Ask(c, j.wav, history, platform::Http, now) : a.AskText(c, j.text, history, platform::Http, now);
     }
     log_("assistant: \"" + res.question + "\" -> " + (res.answer.empty() ? "error: " + res.error : "\"" + res.answer + "\""));
