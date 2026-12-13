@@ -77,7 +77,9 @@ std::string SystemPrompt(const Config& c, const std::string& now) {
     std::string s =
         "You are the voice assistant on the user's smartwatch. The user spoke to the watch and reads your answer on a "
         "small round screen. Answer in the language the user spoke, in at most three short sentences (under 300 "
-        "characters), as plain text without markdown, lists or emoji. If the question is unclear, ask one short question back.";
+        "characters), as plain text without markdown, lists or emoji. If the question is unclear, ask one short question back. "
+        "You cannot look anything up and have no live data (weather, news, the user's calendar, alarms or phone): never "
+        "make such information up or offer to do those things; say briefly that you can't.";
     if (!now.empty()) s += " The current local date and time is " + now + ".";
     if (!c.instructions.empty()) s += "\n" + c.instructions;
     return s;
@@ -115,7 +117,7 @@ static std::string CompatBase(Provider p) {
 }
 static const std::string& CompatKey(const Config& c, Provider p) { return p == Provider::Groq ? c.groqKey : c.openaiKey; }
 
-HttpRequest OpenAITranscription(const Config& c, const Bytes& wav, Provider p) {
+HttpRequest OpenAITranscription(const Config& c, const Bytes& wav, Provider p, const std::string& prompt) {
     const std::string b = "----LunaLinkBoundary7d1f";
     std::string model = p == Provider::Groq ? c.groqSpeechModel : c.openaiSpeechModel;
     auto field = [&](const char* name, const std::string& v) {
@@ -123,6 +125,7 @@ HttpRequest OpenAITranscription(const Config& c, const Bytes& wav, Provider p) {
     };
     std::string head = field("model", model);
     if (!c.speechLanguage.empty()) head += field("language", c.speechLanguage);
+    if (!prompt.empty()) head += field("prompt", prompt.size() > 400 ? prompt.substr(prompt.size() - 400) : prompt);
     head += "--" + b + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n" +
             "Content-Type: audio/wav\r\n\r\n";
     std::string tail = "\r\n--" + b + "--\r\n";
@@ -296,7 +299,9 @@ Result Assistant::Ask(const Config& c, const Bytes& wav, std::vector<Turn>& hist
         }
         return res;
     }
-    HttpResponse r = speech == Provider::Gemini ? http(GeminiRequest(c, &wav, {}, {}, system, true)) : http(OpenAITranscription(c, wav, speech));
+    std::string context = history.empty() ? std::string() : history.back().question + " " + history.back().answer;
+    HttpResponse r = speech == Provider::Gemini ? http(GeminiRequest(c, &wav, {}, {}, system, true))
+                                                : http(OpenAITranscription(c, wav, speech, context));
     res.question = ForWatch(ReplyText(speech, r, res.error));
     if (res.question.empty()) {
         if (res.error.empty() || res.error == "empty reply") res.error = "nothing was heard";
@@ -305,10 +310,11 @@ Result Assistant::Ask(const Config& c, const Bytes& wav, std::vector<Turn>& hist
     return Answer(c, res, history, http, system);
 }
 
-std::string Assistant::Transcribe(const Config& c, const Bytes& wav, const Http& http, std::string& error) const {
+std::string Assistant::Transcribe(const Config& c, const Bytes& wav, const Http& http, std::string& error,
+                                  const std::string& prompt) const {
     Provider speech = c.speech == Provider::Claude ? Provider::Gemini : c.speech;
     HttpResponse r = speech == Provider::Gemini ? http(GeminiRequest(c, &wav, {}, {}, SystemPrompt(c, ""), true))
-                                                : http(OpenAITranscription(c, wav, speech));
+                                                : http(OpenAITranscription(c, wav, speech, prompt));
     return ForWatch(ReplyText(speech, r, error));
 }
 

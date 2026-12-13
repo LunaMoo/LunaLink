@@ -64,7 +64,8 @@ public:
     Result AskText(const Config& c, const std::string& question, std::vector<Turn>& history, const Http& http,
                    const std::string& now) const;
     // Only what was said (for the live text the watch shows while it listens). Empty with error set on failure.
-    std::string Transcribe(const Config& c, const Bytes& wav, const Http& http, std::string& error) const;
+    std::string Transcribe(const Config& c, const Bytes& wav, const Http& http, std::string& error,
+                           const std::string& prompt = {}) const;
 };
 // Whether Transcribe is quick enough to show live text (a dedicated speech-to-text service).
 bool LiveTranscription(const Config& c);
@@ -75,7 +76,9 @@ std::string SystemPrompt(const Config& c, const std::string& now);
 HttpRequest GeminiRequest(const Config& c, const Bytes* wav, const std::string& text, const std::vector<Turn>& history,
                           const std::string& system, bool transcribeOnly);
 // OpenAI and Groq share these (p picks the address, key and models)
-HttpRequest OpenAITranscription(const Config& c, const Bytes& wav, Provider p = Provider::OpenAI);
+// prompt: earlier words of the conversation, which helps with names and context.
+HttpRequest OpenAITranscription(const Config& c, const Bytes& wav, Provider p = Provider::OpenAI,
+                                const std::string& prompt = {});
 HttpRequest OpenAIChat(const Config& c, const std::string& question, const std::vector<Turn>& history, const std::string& system,
                        Provider p = Provider::OpenAI);
 HttpRequest ClaudeMessages(const Config& c, const std::string& question, const std::vector<Turn>& history, const std::string& system);

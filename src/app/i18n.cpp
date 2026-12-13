@@ -98,6 +98,7 @@ const Table kPolish = {
     {"Connecting...", "Łączenie..."},
     {"Copy", "Kopiuj"},
     {"Save to file", "Zapisz do pliku"},
+    {"Nothing was heard.", "Nic nie usłyszałem."},
     {"Delete", "Usuń"},
     {"Deleting", "Usuwanie"},
     {"Disconnect", "Rozłącz"},

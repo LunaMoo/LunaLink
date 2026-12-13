@@ -17,6 +17,18 @@ std::string LocalTime(const char* fmt) {
     return b;
 }
 // The speaker has stopped: there was a voice, and the last 0.7 s is well below it.
+// Enough of the recording is louder than the watch's silent microphone to be someone speaking.
+bool Voiced(const std::vector<int16_t>& pcm) {
+    const size_t block = 1600;
+    int loud = 0;
+    for (size_t i = 0; i + block <= pcm.size(); i += block) {
+        double e = 0;
+        for (size_t k = i; k < i + block; ++k) e += double(pcm[k]) * pcm[k];
+        if (e / block > 400.0 * 400.0) ++loud;
+    }
+    return loud >= 3;
+}
+
 bool QuietTail(const std::vector<int16_t>& pcm) {
     const size_t block = 1600, tail = 11200;
     if (pcm.size() < tail + 8 * block) return false;
@@ -253,6 +265,7 @@ void Companion::Handle(const Incoming& in) {
         } else if (ev == ai::Voice::Event::Started) {
             log_("assistant: listening");
             partialAt_ = 0;
+            listenStart_ = std::chrono::steady_clock::now();
             std::lock_guard<std::mutex> l(m_);
             ++round_;
             lastPartial_.clear();
@@ -261,14 +274,15 @@ void Companion::Handle(const Incoming& in) {
             partialWanted_ = false;
         } else if (ev == ai::Voice::Event::Ended) {
             char b[96];
-            std::snprintf(b, sizeof b, "assistant: %.1f s of speech, %d packets lost", voice_.Pcm().size() / 16000.0,
-                          voice_.LostPackets());
+            double listened = std::chrono::duration<double>(std::chrono::steady_clock::now() - listenStart_).count();
+            std::snprintf(b, sizeof b, "assistant: %.1f s of audio in %.1f s of listening, %d packets lost",
+                          voice_.Pcm().size() / 16000.0, listened, voice_.LostPackets());
             log_(b);
             {
                 std::lock_guard<std::mutex> l(m_);
                 ++round_;  // live text still on its way is stale now
                 partialWanted_ = false;
-                jobs_.push_back({ai::Wav(voice_.Pcm()), {}, true, questionDone_});
+                jobs_.push_back({ai::Wav(voice_.Pcm()), {}, true, questionDone_, Voiced(voice_.Pcm())});
             }
             aiCv_.notify_all();
         } else if (voice_.Recording() && r[0] == 0x11 && r[1] == 0x02 &&
@@ -344,7 +358,8 @@ void Companion::PartialLoop() {
             round = round_;
         }
         std::string error;
-        std::string text = assistant::Assistant().Transcribe(c, ai::Wav(pcm), platform::Http, error);
+        std::string text = Voiced(pcm) ? assistant::Assistant().Transcribe(c, ai::Wav(pcm), platform::Http, error)
+                                       : std::string();
         bool send = false, end = false;
         std::string failure;
         {
@@ -404,7 +419,9 @@ void Companion::Answer(const Job& j) {
     }
     assistant::Result res;
     assistant::Provider speech = c.speech == assistant::Provider::Claude ? assistant::Provider::Gemini : c.speech;
-    if (!HasKey(c, c.answer) || (j.fromWatch && !HasKey(c, speech))) {
+    if (j.fromWatch && !j.voiced) {
+        res.error = T("Nothing was heard.");
+    } else if (!HasKey(c, c.answer) || (j.fromWatch && !HasKey(c, speech))) {
         res.question = j.text;
         res.error = T("Set an API key in LunaLink, on the Assistant tab.");
     } else {

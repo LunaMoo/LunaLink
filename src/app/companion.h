@@ -50,6 +50,7 @@ private:
         std::string text;   // ...or typed
         bool fromWatch = false;
         bool questionShown = false;  // the live text already ended with what was heard
+        bool voiced = true;          // the recording holds a voice (silence makes speech-to-text invent words)
     };
 
     void Loop();
@@ -71,7 +72,8 @@ private:
     // event thread only
     ai::Voice voice_;
     bool musicOn_ = false;
-    size_t partialAt_ = 0;  // samples of speech when live text was last asked for
+    size_t partialAt_ = 0;
+    std::chrono::steady_clock::time_point listenStart_{};  // samples of speech when live text was last asked for
     Bytes lastMusic_;
 
     // shared, under m_
