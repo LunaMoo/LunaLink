@@ -90,6 +90,7 @@ private:
     // live text: the speech so far, waiting to be transcribed; what came back last; the listening round
     std::vector<int16_t> partialPcm_;
     bool partialWanted_ = false, partialBusy_ = false, questionDone_ = false;
+    bool finalWanted_ = false;  // the speaker stopped: transcribe once more and end the question
     std::string lastPartial_;
     int round_ = 0;
     bool partialFailed_ = false;
