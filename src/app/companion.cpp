@@ -230,6 +230,7 @@ static bool HasKey(const assistant::Config& c, assistant::Provider p) {
         case assistant::Provider::Gemini: return !c.geminiKey.empty();
         case assistant::Provider::OpenAI: return !c.openaiKey.empty();
         case assistant::Provider::Claude: return !c.claudeKey.empty();
+        case assistant::Provider::Groq: return !c.groqKey.empty();
     }
     return false;
 }

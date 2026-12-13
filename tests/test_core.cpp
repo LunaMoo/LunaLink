@@ -484,6 +484,7 @@ static void TestAssistantBackends() {
     CHECK(ForWatch("## Hi\n**bold** and `code`\n\n\n\nend  ") == "Hi\nbold and code\n\nend");
 
     Config c;
+    c.speech = c.answer = Provider::Gemini;
     c.geminiKey = "gk";
     c.openaiKey = "ok";
     c.claudeKey = "ck";
@@ -551,6 +552,20 @@ static void TestAssistantBackends() {
     replies = {R"({"text":""})"};
     r = a.Ask(c, wav, hist, fake, "");
     CHECK(r.error == "nothing was heard");
+
+    // Groq: OpenAI's shape at its own address, with its key and models
+    c.speech = c.answer = Provider::Groq;
+    c.groqKey = "qk";
+    sent.clear();
+    replies = {R"({"text":"Hej"})", R"({"choices":[{"message":{"content":"Cześć!"}}]})"};
+    r = a.Ask(c, wav, hist, fake, "");
+    CHECK(r.answer == "Cześć!" && sent.size() == 2 && sent[0].url == "https://api.groq.com/openai/v1/audio/transcriptions" &&
+          sent[1].url == "https://api.groq.com/openai/v1/chat/completions" && sent[1].headers[1].second == "Bearer qk");
+    {
+        std::string body(sent[0].body.begin(), sent[0].body.end());
+        auto j = nlohmann::json::parse(sent[1].body.begin(), sent[1].body.end());
+        CHECK(body.find("whisper-large-v3-turbo") != std::string::npos && j["model"] == "llama-3.3-70b-versatile");
+    }
 }
 
 // ---- previews: a face archive's preview decodes back to its pixels (all three picture formats)

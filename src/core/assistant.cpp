@@ -12,6 +12,7 @@ const char* Name(Provider p) {
         case Provider::Gemini: return "Gemini";
         case Provider::OpenAI: return "OpenAI";
         case Provider::Claude: return "Claude";
+        case Provider::Groq: return "Groq";
     }
     return "?";
 }
@@ -20,7 +21,8 @@ json Config::ToJson() const {
     return {{"speech", int(speech)},           {"answer", int(answer)},          {"geminiKey", geminiKey},
             {"openaiKey", openaiKey},          {"claudeKey", claudeKey},         {"geminiModel", geminiModel},
             {"openaiModel", openaiModel},      {"openaiSpeechModel", openaiSpeechModel},
-            {"claudeModel", claudeModel},      {"instructions", instructions}};
+            {"claudeModel", claudeModel},      {"instructions", instructions},   {"groqKey", groqKey},
+            {"groqModel", groqModel},          {"groqSpeechModel", groqSpeechModel}};
 }
 
 Config Config::FromJson(const json& j) {
@@ -28,7 +30,7 @@ Config Config::FromJson(const json& j) {
     if (!j.is_object()) return c;
     auto prov = [&](const char* k, Provider d) {
         int v = j.value(k, int(d));
-        return v >= 0 && v <= 2 ? Provider(v) : d;
+        return v >= 0 && v <= 3 ? Provider(v) : d;
     };
     c.speech = prov("speech", c.speech);
     c.answer = prov("answer", c.answer);
@@ -40,6 +42,9 @@ Config Config::FromJson(const json& j) {
     c.openaiSpeechModel = j.value("openaiSpeechModel", c.openaiSpeechModel);
     c.claudeModel = j.value("claudeModel", c.claudeModel);
     c.instructions = j.value("instructions", c.instructions);
+    c.groqKey = j.value("groqKey", c.groqKey);
+    c.groqModel = j.value("groqModel", c.groqModel);
+    c.groqSpeechModel = j.value("groqSpeechModel", c.groqSpeechModel);
     return c;
 }
 
@@ -101,22 +106,29 @@ HttpRequest GeminiRequest(const Config& c, const Bytes* wav, const std::string& 
     return r;
 }
 
-HttpRequest OpenAITranscription(const Config& c, const Bytes& wav) {
+static std::string CompatBase(Provider p) {
+    return p == Provider::Groq ? "https://api.groq.com/openai/v1" : "https://api.openai.com/v1";
+}
+static const std::string& CompatKey(const Config& c, Provider p) { return p == Provider::Groq ? c.groqKey : c.openaiKey; }
+
+HttpRequest OpenAITranscription(const Config& c, const Bytes& wav, Provider p) {
     const std::string b = "----LunaLinkBoundary7d1f";
-    std::string head = "--" + b + "\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n" + c.openaiSpeechModel + "\r\n" +
+    std::string head = "--" + b + "\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n" +
+                       (p == Provider::Groq ? c.groqSpeechModel : c.openaiSpeechModel) + "\r\n" +
                        "--" + b + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n" +
                        "Content-Type: audio/wav\r\n\r\n";
     std::string tail = "\r\n--" + b + "--\r\n";
     HttpRequest r;
-    r.url = "https://api.openai.com/v1/audio/transcriptions";
-    r.headers = {{"Content-Type", "multipart/form-data; boundary=" + b}, {"Authorization", "Bearer " + c.openaiKey}};
+    r.url = CompatBase(p) + "/audio/transcriptions";
+    r.headers = {{"Content-Type", "multipart/form-data; boundary=" + b}, {"Authorization", "Bearer " + CompatKey(c, p)}};
     r.body.assign(head.begin(), head.end());
     Append(r.body, wav);
     r.body.insert(r.body.end(), tail.begin(), tail.end());
     return r;
 }
 
-HttpRequest OpenAIChat(const Config& c, const std::string& question, const std::vector<Turn>& history, const std::string& system) {
+HttpRequest OpenAIChat(const Config& c, const std::string& question, const std::vector<Turn>& history, const std::string& system,
+                       Provider p) {
     json msgs = json::array({{{"role", "system"}, {"content", system}}});
     for (auto& t : history) {
         msgs.push_back({{"role", "user"}, {"content", t.question}});
@@ -124,9 +136,9 @@ HttpRequest OpenAIChat(const Config& c, const std::string& question, const std::
     }
     msgs.push_back({{"role", "user"}, {"content", question}});
     HttpRequest r;
-    r.url = "https://api.openai.com/v1/chat/completions";
-    r.headers = {{"Content-Type", "application/json"}, {"Authorization", "Bearer " + c.openaiKey}};
-    r.body = Body({{"model", c.openaiModel}, {"messages", msgs}});
+    r.url = CompatBase(p) + "/chat/completions";
+    r.headers = {{"Content-Type", "application/json"}, {"Authorization", "Bearer " + CompatKey(c, p)}};
+    r.body = Body({{"model", p == Provider::Groq ? c.groqModel : c.openaiModel}, {"messages", msgs}});
     return r;
 }
 
@@ -171,7 +183,8 @@ std::string ReplyText(Provider p, const HttpResponse& r, std::string& error) {
                 for (auto& part : j.at("candidates").at(0).at("content").at("parts"))
                     if (part.contains("text") && !part.value("thought", false)) out += part["text"].get<std::string>();
                 break;
-            case Provider::OpenAI: out = j.at("choices").at(0).at("message").at("content").get<std::string>(); break;
+            case Provider::OpenAI:
+            case Provider::Groq: out = j.at("choices").at(0).at("message").at("content").get<std::string>(); break;
             case Provider::Claude:
                 for (auto& part : j.at("content"))
                     if (part.value("type", "") == "text") out += part.value("text", "");
@@ -198,6 +211,7 @@ static Result Answer(const Config& c, Result res, std::vector<Turn>& history, co
         case Provider::Gemini: r = http(GeminiRequest(c, nullptr, res.question, history, system, false)); break;
         case Provider::OpenAI: r = http(OpenAIChat(c, res.question, history, system)); break;
         case Provider::Claude: r = http(ClaudeMessages(c, res.question, history, system)); break;
+        case Provider::Groq: r = http(OpenAIChat(c, res.question, history, system, Provider::Groq)); break;
     }
     res.answer = ForWatch(ReplyText(c.answer, r, res.error));
     if (!res.answer.empty()) {
@@ -236,7 +250,7 @@ Result Assistant::Ask(const Config& c, const Bytes& wav, std::vector<Turn>& hist
         }
         return res;
     }
-    HttpResponse r = speech == Provider::Gemini ? http(GeminiRequest(c, &wav, {}, {}, system, true)) : http(OpenAITranscription(c, wav));
+    HttpResponse r = speech == Provider::Gemini ? http(GeminiRequest(c, &wav, {}, {}, system, true)) : http(OpenAITranscription(c, wav, speech));
     res.question = ForWatch(ReplyText(speech, r, res.error));
     if (res.question.empty()) {
         if (res.error.empty() || res.error == "empty reply") res.error = "nothing was heard";

@@ -731,19 +731,34 @@ void KeyField(const char* label, std::string& key) {
 void DrawAssistant() {
     using assistant::Provider;
     assistant::Config& c = g.aiEdit;
-    ImGui::TextWrapped("%s", T("The watch's voice button asks the assistant you choose here, with your own API key. Gemini has a free tier."));
-    const char* speechNames[] = {"Gemini", "OpenAI"};
-    const char* answerNames[] = {"Gemini", "OpenAI", "Claude"};
-    int sp = c.speech == Provider::OpenAI ? 1 : 0, an = int(c.answer);
+    ImGui::TextWrapped("%s", T("The watch's voice button asks the assistant you choose here, with your own API key. Groq is free."));
+    // menus list Groq first: a free key, no card
+    static const Provider speechList[] = {Provider::Groq, Provider::Gemini, Provider::OpenAI};
+    static const Provider answerList[] = {Provider::Groq, Provider::Gemini, Provider::OpenAI, Provider::Claude};
+    auto combo = [](const char* id, Provider& p, const Provider* list, int n) {
+        int cur = 0;
+        for (int i = 0; i < n; i++)
+            if (list[i] == p) cur = i;
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::BeginCombo(id, assistant::Name(list[cur]))) {
+            for (int i = 0; i < n; i++)
+                if (ImGui::Selectable(assistant::Name(list[i]), i == cur)) p = list[i];
+            ImGui::EndCombo();
+        }
+    };
+    if (c.speech == Provider::Claude) c.speech = Provider::Groq;
     ImGui::TextUnformatted(T("Listens (speech to text)"));
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::Combo("##speech", &sp, speechNames, 2)) c.speech = sp ? Provider::OpenAI : Provider::Gemini;
+    combo("##speech", c.speech, speechList, 3);
     ImGui::TextUnformatted(T("Answers"));
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::Combo("##answer", &an, answerNames, 3)) c.answer = Provider(an);
-    if (c.speech == Provider::Gemini || c.answer == Provider::Gemini) KeyField(T("Gemini API key"), c.geminiKey);
-    if (c.speech == Provider::OpenAI || c.answer == Provider::OpenAI) KeyField(T("OpenAI API key"), c.openaiKey);
-    if (c.answer == Provider::Claude) KeyField(T("Claude API key"), c.claudeKey);
+    combo("##answer", c.answer, answerList, 4);
+    auto uses = [&](Provider p) { return c.speech == p || c.answer == p; };
+    if (uses(Provider::Groq)) {
+        KeyField(T("Groq API key"), c.groqKey);
+        ImGui::TextDisabled("%s", T("Free, no card: console.groq.com, then API Keys."));
+    }
+    if (uses(Provider::Gemini)) KeyField(T("Gemini API key"), c.geminiKey);
+    if (uses(Provider::OpenAI)) KeyField(T("OpenAI API key"), c.openaiKey);
+    if (uses(Provider::Claude)) KeyField(T("Claude API key"), c.claudeKey);
     if (ImGui::CollapsingHeader(T("Models and instructions"))) {
         auto field = [](const char* label, std::string& v) {
             ImGui::TextUnformatted(label);
@@ -754,6 +769,8 @@ void DrawAssistant() {
         field("OpenAI", c.openaiModel);
         field(T("OpenAI speech to text"), c.openaiSpeechModel);
         field("Claude", c.claudeModel);
+        field("Groq", c.groqModel);
+        field(T("Groq speech to text"), c.groqSpeechModel);
         ImGui::TextUnformatted(T("Extra instructions for the assistant"));
         ImGui::InputTextMultiline("##instr", &c.instructions, ImVec2(-1, Em() * 5));
     }

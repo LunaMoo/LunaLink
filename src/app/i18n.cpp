@@ -16,6 +16,9 @@ struct Eq {
 using Table = std::unordered_map<const char*, const char*, Key, Eq>;
 
 const Table kPolish = {
+    {"Groq API key", "Klucz API Groq"},
+    {"Free, no card: console.groq.com, then API Keys.", "Za darmo, bez karty: console.groq.com, potem API Keys."},
+    {"Groq speech to text", "Groq mowa na tekst"},
     {"Close", "Zamknij"},
     {"Delete from the phone", "Usunąć z telefonu"},
     {"Install", "Zainstaluj"},
@@ -39,7 +42,7 @@ const Table kPolish = {
     {"Playing:", "Gra:"},
     {"Save", "Zapisz"},
     {"Set an API key in LunaLink, on the Assistant tab.", "Ustaw klucz API w LunaLink, w zakładce Asystent."},
-    {"The watch's voice button asks the assistant you choose here, with your own API key. Gemini has a free tier.", "Przycisk głosowy zegarka pyta asystenta wybranego tutaj, z Twoim własnym kluczem API. Gemini ma darmowy limit."},
+    {"The watch's voice button asks the assistant you choose here, with your own API key. Groq is free.", "Przycisk głosowy zegarka pyta asystenta wybranego tutaj, z Twoim własnym kluczem API. Groq jest darmowy."},
     {"Thinking...", "Myślę..."},
     {"To show what the phone plays on the watch and use the watch's music buttons, LunaLink needs notification access.", "Aby pokazywać na zegarku, co gra telefon, i obsługiwać przyciski muzyki z zegarka, LunaLink potrzebuje dostępu do powiadomień."},
     {"Try it", "Wypróbuj"},

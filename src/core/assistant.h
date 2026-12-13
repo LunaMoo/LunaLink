@@ -14,17 +14,19 @@
 
 namespace ll::assistant {
 
-enum class Provider { Gemini = 0, OpenAI = 1, Claude = 2 };
+enum class Provider { Gemini = 0, OpenAI = 1, Claude = 2, Groq = 3 };  // Groq: free key, OpenAI-style API
 const char* Name(Provider p);
 
 struct Config {
-    Provider speech = Provider::Gemini;  // Claude cannot listen: Gemini or OpenAI
-    Provider answer = Provider::Gemini;
-    std::string geminiKey, openaiKey, claudeKey;
+    Provider speech = Provider::Groq;  // Claude cannot listen: Gemini, OpenAI or Groq
+    Provider answer = Provider::Groq;
+    std::string geminiKey, openaiKey, claudeKey, groqKey;
     std::string geminiModel = "gemini-3.5-flash";
     std::string openaiModel = "gpt-5.4-mini";
     std::string openaiSpeechModel = "gpt-4o-mini-transcribe";
     std::string claudeModel = "claude-haiku-5-5";
+    std::string groqModel = "llama-3.3-70b-versatile";
+    std::string groqSpeechModel = "whisper-large-v3-turbo";
     std::string instructions;  // the user's own additions to the system prompt
     nlohmann::json ToJson() const;
     static Config FromJson(const nlohmann::json& j);
@@ -64,8 +66,10 @@ std::string Base64(const Bytes& b);
 std::string SystemPrompt(const Config& c, const std::string& now);
 HttpRequest GeminiRequest(const Config& c, const Bytes* wav, const std::string& text, const std::vector<Turn>& history,
                           const std::string& system, bool transcribeOnly);
-HttpRequest OpenAITranscription(const Config& c, const Bytes& wav);
-HttpRequest OpenAIChat(const Config& c, const std::string& question, const std::vector<Turn>& history, const std::string& system);
+// OpenAI and Groq share these (p picks the address, key and models)
+HttpRequest OpenAITranscription(const Config& c, const Bytes& wav, Provider p = Provider::OpenAI);
+HttpRequest OpenAIChat(const Config& c, const std::string& question, const std::vector<Turn>& history, const std::string& system,
+                       Provider p = Provider::OpenAI);
 HttpRequest ClaudeMessages(const Config& c, const std::string& question, const std::vector<Turn>& history, const std::string& system);
 // Text out of a provider's reply; empty with error set when it failed.
 std::string ReplyText(Provider p, const HttpResponse& r, std::string& error);
