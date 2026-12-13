@@ -72,6 +72,12 @@ android {
         }
     }
 
+    // the release lint pass downloads its own tools from Maven Central and fails the build when that is rate
+    // limited (HTTP 429); it only analyses, so it stays off for release builds
+    lint {
+        checkReleaseBuilds false
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
