@@ -1,0 +1,104 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Packages
+        run: sudo apt-get update -q && sudo apt-get install -y -q libx11-dev libxext-dev libgl-dev
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j4
+      - name: Tests
+        run: ctest --test-dir build --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LunaLink-linux
+          path: build/LunaLink
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build
+        run: |
+          cmake -S . -B build -A x64
+          cmake --build build --config Release -j 4
+      - name: Tests
+        run: ctest --test-dir build -C Release --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LunaLink-windows
+          path: build/Release/LunaLink.exe
+
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Install NDK / CMake
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-35"
+      - name: Signing key
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          # the same key every time, so updates install over the old version (keeping its data)
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/lunalink.jks"
+            echo "LUNALINK_KEYSTORE=$RUNNER_TEMP/lunalink.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No ANDROID_KEYSTORE_B64 secret: the APK is signed with a throwaway debug key (updates won't install over the old version)"
+          fi
+      - name: Build APK
+        working-directory: android
+        env:
+          LUNALINK_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          LUNALINK_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          LUNALINK_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle assembleRelease --no-daemon
+      - name: Collect
+        run: |
+          mkdir -p apk-out
+          cp android/app/build/outputs/apk/release/*.apk apk-out/LunaLink-android.apk
+          unzip -l apk-out/LunaLink-android.apk | grep -E "arm64-v8a/lib(main|SDL2)\.so"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LunaLink-android
+          path: apk-out/*.apk
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows, android]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Name the files
+        run: |
+          mkdir out
+          cp dist/LunaLink-android/LunaLink-android.apk out/
+          cp dist/LunaLink-windows/LunaLink.exe out/LunaLink-windows.exe
+          cp dist/LunaLink-linux/LunaLink out/LunaLink-linux
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*

@@ -1,0 +1,44 @@
+# LunaLink
+
+An open source companion app for the **Realme Watch S5** (Glyphix OS), meant to replace realme Link:
+watch faces, health data, notifications, music and more, without the restrictions. C++ with a
+[Dear ImGui](https://github.com/ocornut/imgui) interface, for Android, Linux and Windows. MIT licensed.
+
+The watch speaks the VeryFit / IDO "protocol v3" with encryption turned off, so everything here is
+built from captures of realme Link's own traffic and confirmed on a real watch before it ships.
+
+## What works now (0.1)
+
+- Find and connect to the watch (Android), reconnecting on its own when the link drops
+- Watch faces: list the 10 slots, show one, delete one, install from a `.zip` face folder, `.iwf` or `.iwf.lz`
+  (a face with the same name is replaced instead of filling another slot)
+- Desktop: pack a face folder into the `.iwf.lz` the watch takes (Bluetooth on desktop comes later)
+- English and Polish
+
+## Plan
+
+1. Fundament: protocol core in C++, Android Bluetooth, faces — **this version**
+2. Daily use: time, notifications, calls, weather, music control, health sync
+3. Fixes and AI: camera shutter, your own assistant (Claude, ChatGPT, Gemini), AGPS, alarms, contacts
+4. Linux and Windows Bluetooth
+5. Music files on the watch, custom Glyphix mini apps
+
+## Building
+
+```
+cmake -S . -B build && cmake --build build && ctest --test-dir build   # Linux / Windows
+cd android && gradle assembleRelease                                     # Android (NDK 27.2, CMake 3.22)
+```
+
+Android builds are signed with a fixed key when the CI secrets `ANDROID_KEYSTORE_B64`,
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` are set, so a new version
+installs over the old one.
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `src/core` | protocol: v3 frames, D1 file transfer, FastLZ/LZ4, face archives, the watch session |
+| `src/app` | Dear ImGui screens and the platform layer (Android through JNI) |
+| `android` | Gradle project, `Ble.java` (BluetoothGatt) and the activity |
+| `tests` | protocol tests: frames captured from realme Link, codecs, a simulated watch |

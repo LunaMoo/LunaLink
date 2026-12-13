@@ -1,0 +1,100 @@
+package org.lunamoo.lunalink;
+
+import android.Manifest;
+import android.content.Intent;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.OpenableColumns;
+
+import org.libsdl.app.SDLActivity;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+
+/** Hosts the native UI (SDL2 + Dear ImGui) and the Android pieces it needs: permissions and the file picker. */
+public class LunaLinkActivity extends SDLActivity {
+    static native void nativeOnFile(String name, byte[] data);
+
+    private static final int REQ_PICK = 4101;
+    private static final int REQ_BLUETOOTH = 4102;
+    private static LunaLinkActivity instance;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        instance = this;
+        Ble.init(this);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (instance == this) instance = null;
+        super.onDestroy();
+    }
+
+    static void askBluetoothPermission() {
+        LunaLinkActivity a = instance;
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            String[] p = Build.VERSION.SDK_INT >= 31
+                ? new String[] {Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT}
+                : new String[] {Manifest.permission.ACCESS_FINE_LOCATION};
+            a.requestPermissions(p, REQ_BLUETOOTH);
+        });
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == REQ_BLUETOOTH) Ble.onPermissionResult();
+    }
+
+    /** Called from native code: the system picker; the chosen file comes back through nativeOnFile. */
+    static void pickFile() {
+        LunaLinkActivity a = instance;
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            try {
+                a.startActivityForResult(i, REQ_PICK);
+            } catch (Throwable t) {
+                Ble.nativeOnLog("no file picker: " + t);
+            }
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_PICK || resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        new Thread(() -> {
+            String name = displayName(uri);
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) throw new java.io.IOException("cannot open");
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[65536];
+                for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+                nativeOnFile(name, out.toByteArray());
+            } catch (Throwable t) {
+                Ble.nativeOnLog("reading " + name + ": " + t);
+            }
+        }, "pick").start();
+    }
+
+    private String displayName(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                String n = c.getString(0);
+                if (n != null) return n;
+            }
+        } catch (Throwable ignored) {
+        }
+        String p = uri.getLastPathSegment();
+        return p == null ? "file" : p;
+    }
+}

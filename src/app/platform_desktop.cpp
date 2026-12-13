@@ -1,0 +1,47 @@
+// Linux / Windows: no Bluetooth backend yet (BlueZ / WinRT come in stage 3). Files are opened by path.
+#if !defined(__ANDROID__)
+#include <SDL.h>
+
+#include "platform.h"
+
+namespace ll::platform {
+
+namespace {
+Callbacks g_cb;
+
+class NoTransport : public Transport {
+public:
+    bool Write(const Bytes&, bool) override { return false; }
+    int Mtu() const override { return 23; }
+    bool Connected() const override { return false; }
+} g_none;
+}  // namespace
+
+void Init(const Callbacks& cb) { g_cb = cb; }
+bool HasBluetooth() { return false; }
+void StartScan() {}
+void StopScan() {}
+void Connect(const std::string&) {}
+void Disconnect() {}
+Transport& BleTransport() { return g_none; }
+void PickFile() {}  // desktop UI asks for a path instead (app.cpp)
+bool Mobile() { return false; }
+
+std::string Language() {
+    std::string s = "en";
+    if (SDL_Locale* l = SDL_GetPreferredLocales()) {
+        if (l[0].language) s = std::string(l[0].language).substr(0, 2);
+        SDL_free(l);
+    }
+    return s;
+}
+
+std::string DataDir() {
+    char* p = SDL_GetPrefPath("LunaMoo", "LunaLink");
+    std::string s = p ? p : "./";
+    SDL_free(p);
+    return s;
+}
+
+}  // namespace ll::platform
+#endif
