@@ -78,6 +78,12 @@ v3 `0x3A`, 208 bytes + the city name: time of the reading, IDO condition, temper
 wind, sunrise/sunset, seven days of (condition, max, min), city name twice. LunaLink rebuilds realme Link's
 captured frame byte for byte (test `TestWeather`) and fills it from Open-Meteo.
 
+## Measuring settings (built: `src/core/monitor.h`)
+
+v2 `03 25` heart rate mode and interval, `03 44` all-day SpO2, `03 45` stress; realme Link sends all three on
+every connection. The interval bytes follow IDO's SDK models (realme Link leaves them at the watch's default),
+so whether the S5 honours them is still to be seen in the synced data.
+
 ## Other commands seen 2026-12-13 (not built yet)
 
 | Command | What it carries |

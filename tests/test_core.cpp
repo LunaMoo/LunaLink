@@ -16,6 +16,7 @@
 #include "assistant.h"
 #include "health.h"
 #include "weather.h"
+#include "monitor.h"
 #include "music.h"
 #include "msbc.h"
 #include "iwf.h"
@@ -665,6 +666,16 @@ static void TestWeather() {
     CHECK(weather::GeocodeRequest("Kraków", "pl").url.find("name=Krak%C3%B3w") != std::string::npos);
 }
 
+static void TestMonitor() {
+    // realme Link's all-day settings, with the interval byte where IDO documents it
+    CHECK(monitor::HeartRate(30) == FromHex("03 25 88 01 00 00 17 3B 1E"));
+    CHECK(monitor::HeartRate(12) == FromHex("03 25 88 01 00 00 17 3B 0A"));
+    CHECK(monitor::Spo2(60) == FromHex("03 44 55 00 00 17 3B 55 FF 01 3C"));
+    CHECK(monitor::Stress(true) == FromHex("03 45 55 00 00 17 3B 00 00 00 00 00 00 00 00"));
+    CHECK(monitor::Accepted(FromHex("03 45 55"), FromHex("03 45 00 00 00")));
+    CHECK(!monitor::Accepted(FromHex("03 45 55"), FromHex("03 45 01 00 00")));
+}
+
 int main(int argc, char** argv) {
     if (argc == 3 && std::strcmp(argv[1], "--face") == 0) {  // pack a face folder and print what came out
         FileTree tree;
@@ -693,6 +704,7 @@ int main(int argc, char** argv) {
         {"TestAssistantBackends", TestAssistantBackends},
         {"TestPreview", TestPreview},
         {"TestWeather", TestWeather},
+        {"TestMonitor", TestMonitor},
     };
     for (auto& t : tests) {
         std::printf("%s\n", t.first);

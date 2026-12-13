@@ -20,6 +20,7 @@
 
 #include "companion.h"
 #include "health.h"
+#include "monitor.h"
 #include "i18n.h"
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -87,6 +88,8 @@ struct State {
     std::string confirmForget;   // library face waiting for "Delete from the phone?"
     assistant::Config aiEdit;  // the Assistant tab edits a copy; Save applies it
     std::string weatherCity;   // empty: no weather
+    // how often the watch measures by itself; -1: as the watch has it (not set from LunaLink)
+    int hrMinutes = -1, spo2Minutes = -1, stressOn = -1;
     std::string aiQuestion;
     bool mediaAccess = false, mediaSupported = false;
     double mediaAccessChecked = -10;
@@ -116,6 +119,9 @@ void LoadSettings() {
     g.healthConnect = j.value("healthConnect", false);
     g.lastName = j.value("watchName", "");
     g.weatherCity = j.value("weatherCity", "");
+    g.hrMinutes = j.value("hrMinutes", -1);
+    g.spo2Minutes = j.value("spo2Minutes", -1);
+    g.stressOn = j.value("stressOn", -1);
     nlohmann::json aj = j.value("assistant", nlohmann::json::object());
     g.aiEdit = assistant::Config::FromJson(aj);
     if (!aj.contains("speechLanguage")) g.aiEdit.speechLanguage = platform::Language();
@@ -131,7 +137,8 @@ void SaveSettings() {
 
 void SaveSettingsFile() {
     nlohmann::json j = {{"watch", g.lastAddress}, {"watchName", g.lastName}, {"assistant", g.aiEdit.ToJson()},
-                        {"healthConnect", g.healthConnect.load()}, {"weatherCity", g.weatherCity}};
+                        {"healthConnect", g.healthConnect.load()}, {"weatherCity", g.weatherCity},
+                        {"hrMinutes", g.hrMinutes}, {"spo2Minutes", g.spo2Minutes}, {"stressOn", g.stressOn}};
     std::ofstream(SettingsPath()) << j.dump(2);
 }
 
@@ -220,6 +227,8 @@ void WriteHealthConnect(const std::string& date) {
 }
 
 // Everything a fresh connection needs: battery and firmware, the clock, faces, health data.
+void ApplyMonitor(WatchSession& s, int hr, int spo2, int stress);
+
 void PostSync() {
     g.session->Post(T("Syncing with the watch"), [](WatchSession& s) {
         try {
@@ -232,6 +241,8 @@ void PostSync() {
         } catch (const std::exception& e) {
             Log(std::string("time: ") + e.what());
         }
+        if (g.hrMinutes >= 0 || g.spo2Minutes >= 0 || g.stressOn >= 0)
+            ApplyMonitor(s, g.hrMinutes, g.spo2Minutes, g.stressOn);
         s.ListFaces();
         auto days = std::make_shared<std::vector<std::string>>();
         s.SyncHealth([days](const health::Reply& r) {
@@ -520,6 +531,60 @@ bool Section(const char* title) {
     return ImGui::CollapsingHeader(title, ImGuiTreeNodeFlags_DefaultOpen);
 }
 
+// Sends the measuring settings chosen in LunaLink (on connecting and when they change).
+void ApplyMonitor(WatchSession& s, int hr, int spo2, int stress) {
+    auto send = [&](const char* what, const Bytes& cmd) {
+        Bytes r;
+        try {
+            r = s.RequestV2(cmd);
+        } catch (const std::exception& e) {
+            Log(std::string(what) + ": " + e.what());
+            return;
+        }
+        Log(std::string(what) + (monitor::Accepted(cmd, r) ? ": set" : ": the watch refused (" + Hex(r, 4) + ")"));
+    };
+    if (hr >= 0) send(hr ? ("heart rate every " + std::to_string(hr) + " min").c_str() : "heart rate measuring off",
+                      monitor::HeartRate(hr));
+    if (spo2 >= 0) send(spo2 ? ("SpO2 every " + std::to_string(spo2) + " min").c_str() : "SpO2 measuring off",
+                        monitor::Spo2(spo2));
+    if (stress >= 0) send(stress ? "stress measuring on" : "stress measuring off", monitor::Stress(stress != 0));
+}
+
+void PostMonitor(int hr, int spo2, int stress) {
+    g.session->Post(T("Measuring settings"), [hr, spo2, stress](WatchSession& s) { ApplyMonitor(s, hr, spo2, stress); });
+}
+
+void DrawMonitor(bool connected) {
+    ImGui::SeparatorText(T("Measuring on the watch"));
+    ImGui::TextWrapped("%s", T("How often the watch measures by itself. More often uses more battery."));
+    auto combo = [&](const char* label, int& value, std::initializer_list<int> minutes, int which) {
+        std::string cur = value < 0 ? T("As on the watch") : value == 0 ? T("Off") : std::to_string(value) + " min";
+        ImGui::TextUnformatted(label);
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::BeginCombo((std::string("##") + label).c_str(), cur.c_str())) {
+            for (int m : minutes) {
+                std::string name = m == 0 ? T("Off") : (std::string(T("Every")) + " " + std::to_string(m) + " min");
+                if (ImGui::Selectable(name.c_str(), m == value) && m != value) {
+                    value = m;
+                    SaveSettings();
+                    if (connected) PostMonitor(which == 0 ? m : -1, which == 1 ? m : -1, -1);
+                }
+            }
+            ImGui::EndCombo();
+        }
+    };
+    ImGui::BeginDisabled(!connected);
+    combo(T("Heart rate"), g.hrMinutes, {10, 20, 30, 0}, 0);
+    combo(T("Blood oxygen (SpO2)"), g.spo2Minutes, {30, 60, 120, 0}, 1);
+    bool stress = g.stressOn == 1;
+    if (ImGui::Checkbox(T("Measure stress all day"), &stress)) {
+        g.stressOn = stress ? 1 : 0;
+        SaveSettings();
+        PostMonitor(-1, -1, g.stressOn);
+    }
+    ImGui::EndDisabled();
+}
+
 void DrawHealth() {
     int v = g.healthVersion.load();
     if (v != g.shownVersion) {
@@ -537,6 +602,7 @@ void DrawHealth() {
         ImGui::SameLine();
         ImGui::TextDisabled("%s %s", T("Last sync:"), st.lastSync.c_str());
     }
+    DrawMonitor(connected);
     if (platform::Mobile()) {  // Health Connect
         double t = ImGui::GetTime();
         if (t - g.hcChecked > 2) {
