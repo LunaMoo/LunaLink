@@ -6,6 +6,7 @@
 
 struct msbc {
     sbc_t sbc;
+    struct sbc_frame last;  // concealment reads the frame description: it must be the previous frame's
     int haveFrame;
 };
 
@@ -23,11 +24,18 @@ void msbc_reset(msbc* m) {
 }
 
 int msbc_decode(msbc* m, const uint8_t* data, int16_t* pcm) {
-    struct sbc_frame f;
     if (!data && !m->haveFrame) return -1;  // nothing to conceal from yet
+    struct sbc_frame f = m->last;
     if (sbc_decode(&m->sbc, data, data ? MSBC_FRAME_SIZE : 0, &f, pcm, 1, NULL, 0) != 0) return -1;
-    if (data) m->haveFrame = 1;
-    return f.nblocks * f.nsubbands;
+    if (data) {
+        if (f.mode != SBC_MODE_MONO) {  // not the watch's voice: never let it write a second channel
+            m->haveFrame = 0;
+            return -1;
+        }
+        m->last = f;
+        m->haveFrame = 1;
+    }
+    return m->last.nblocks * m->last.nsubbands;
 }
 
 int msbc_encode(msbc* m, const int16_t* pcm, uint8_t* out) {
