@@ -171,11 +171,29 @@ final class Speech {
     }
 
     private static void waitThenPlay(Context c, AudioManager am, AudioDeviceInfo target, boolean viaCall, int tries) {
-        if (viaCall && tries < 10 && !scoUp(am)) {
+        if (viaCall && tries == 5 && !scoUp(am)) {
+            // the call link did not come up the new way; ask for it the old way too
+            try {
+                am.startBluetoothSco();
+                am.setBluetoothScoOn(true);
+                log("call audio: asking again (classic Bluetooth SCO)");
+            } catch (Throwable t) {
+                log("call audio: " + t);
+            }
+        }
+        if (viaCall && tries < 16 && !scoUp(am)) {
             main.postDelayed(() -> waitThenPlay(c, am, target, true, tries + 1), 250);
             return;
         }
-        if (viaCall) log("call audio " + (scoUp(am) ? "open" : "did not open") + " after " + tries * 250 + " ms");
+        if (viaCall) {
+            String cur = "";
+            if (Build.VERSION.SDK_INT >= 31) {
+                AudioDeviceInfo d = am.getCommunicationDevice();
+                cur = "; call audio device: " + (d == null ? "none" : typeName(d.getType()) + " " + d.getProductName());
+            }
+            log("call audio " + (scoUp(am) ? "open" : "did not open") + " after " + tries * 250 + " ms" + cur
+                + "; mode " + am.getMode());
+        }
         if (silence != null) { try { silence.stop(); silence.release(); } catch (Throwable ignored) {} silence = null; }
         try {
             if (player != null) player.release();
@@ -207,7 +225,7 @@ final class Speech {
     private static boolean scoUp(AudioManager am) {
         if (Build.VERSION.SDK_INT >= 31) {
             AudioDeviceInfo d = am.getCommunicationDevice();
-            return d != null && d.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO;
+            if (d != null && d.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) return true;
         }
         return am.isBluetoothScoOn();
     }
@@ -245,10 +263,8 @@ final class Speech {
         AudioManager am = (AudioManager) a.getSystemService(Context.AUDIO_SERVICE);
         try {
             if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice();
-            else {
-                am.setBluetoothScoOn(false);
-                am.stopBluetoothSco();
-            }
+            am.setBluetoothScoOn(false);
+            am.stopBluetoothSco();
             am.setMode(oldMode);
         } catch (Throwable ignored) {
         }

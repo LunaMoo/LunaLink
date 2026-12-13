@@ -925,6 +925,15 @@ void DrawLog() {
         for (auto& s : g.log) all += s + "\n";
         ImGui::SetClipboardText(all.c_str());
     }
+    ImGui::SameLine();
+    if (ImGui::Button(T("Save to file"))) {  // the whole log, however long (the clipboard may cut it)
+        std::string all;
+        {
+            std::lock_guard<std::mutex> l(g.m);
+            for (auto& s : g.log) all += s + "\n";
+        }
+        platform::SaveFile("lunalink-log.txt", Bytes(all.begin(), all.end()));
+    }
     ImGui::BeginChild("##log", ImVec2(0, 0), ImGuiChildFlags_Borders);
     {
         std::lock_guard<std::mutex> l(g.m);
