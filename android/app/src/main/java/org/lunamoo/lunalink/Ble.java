@@ -36,18 +36,20 @@ import java.util.concurrent.TimeUnit;
 public final class Ble {
     static native void nativeOnDevice(String address, String name, int rssi, boolean bonded);
     static native void nativeOnState(int state, int mtu, String note);  // 0 off, 1 connecting, 2 connected
-    static native void nativeOnNotify(byte[] data);
+    static native void nativeOnNotify(int channel, byte[] data);  // 0: 0x0AF7, 1: 0x0AF2 (bulk)
     static native void nativeOnLog(String text);
 
     private static final UUID SERVICE = UUID.fromString("00000af0-0000-1000-8000-00805f9b34fb");
     private static final UUID WRITE = UUID.fromString("00000af6-0000-1000-8000-00805f9b34fb");
     private static final UUID NOTIFY = UUID.fromString("00000af7-0000-1000-8000-00805f9b34fb");
+    private static final UUID NOTIFY_BULK = UUID.fromString("00000af2-0000-1000-8000-00805f9b34fb");
     private static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
     private static Context ctx;
     private static Handler main;
     private static BluetoothGatt gatt;
-    private static BluetoothGattCharacteristic writeChar, notifyChar;
+    private static BluetoothGattCharacteristic writeChar, notifyChar, bulkChar;
+    private static final java.util.ArrayDeque<BluetoothGattCharacteristic> toEnable = new java.util.ArrayDeque<>();
     private static volatile boolean ready;
     private static volatile int mtu = 23;
     private static String target;          // the watch we want to stay connected to (null after Disconnect)
@@ -250,7 +252,8 @@ public final class Ble {
             }
             gatt = null;
         }
-        writeChar = notifyChar = null;
+        writeChar = notifyChar = bulkChar = null;
+        toEnable.clear();
         writeStatus = -1;
         written.release();  // wake a writer that waits
     }
@@ -308,27 +311,17 @@ public final class Ble {
                     g.disconnect();
                     return;
                 }
-                g.setCharacteristicNotification(notifyChar, true);
-                BluetoothGattDescriptor d = notifyChar.getDescriptor(CCCD);
-                if (d == null) {
-                    becomeReady();
-                    return;
-                }
-                boolean ok;
-                if (Build.VERSION.SDK_INT >= 33)
-                    ok = g.writeDescriptor(d, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothStatusCodes.SUCCESS;
-                else {
-                    d.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
-                    ok = g.writeDescriptor(d);
-                }
-                if (!ok) log("could not enable notifications");
+                toEnable.clear();
+                toEnable.add(notifyChar);
+                if (bulkChar != null) toEnable.add(bulkChar);
+                enableNext(g);
             });
         }
 
         @Override
         public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor d, int status) {
             main.post(() -> {
-                if (g == gatt) becomeReady();
+                if (g == gatt) enableNext(g);
             });
         }
 
@@ -340,7 +333,7 @@ public final class Ble {
 
         @Override
         public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c, byte[] value) {
-            nativeOnNotify(value.clone());  // Android 13+
+            nativeOnNotify(channelOf(c), value.clone());  // Android 13+
         }
 
         @Override
@@ -348,9 +341,34 @@ public final class Ble {
         public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c) {
             if (Build.VERSION.SDK_INT >= 33) return;  // the call above handles it
             byte[] v = c.getValue();
-            nativeOnNotify(v == null ? new byte[0] : v.clone());
+            nativeOnNotify(channelOf(c), v == null ? new byte[0] : v.clone());
         }
     };
+
+    private static int channelOf(BluetoothGattCharacteristic c) {
+        return NOTIFY_BULK.equals(c.getUuid()) ? 1 : 0;
+    }
+
+    // Turns notifications on one characteristic at a time (GATT runs one descriptor write at once).
+    @SuppressWarnings("deprecation")
+    private static void enableNext(BluetoothGatt g) {
+        while (!toEnable.isEmpty()) {
+            BluetoothGattCharacteristic c = toEnable.poll();
+            g.setCharacteristicNotification(c, true);
+            BluetoothGattDescriptor d = c.getDescriptor(CCCD);
+            if (d == null) continue;
+            boolean ok;
+            if (Build.VERSION.SDK_INT >= 33)
+                ok = g.writeDescriptor(d, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothStatusCodes.SUCCESS;
+            else {
+                d.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                ok = g.writeDescriptor(d);
+            }
+            if (ok) return;  // onDescriptorWrite continues
+            log("could not enable notifications on " + c.getUuid());
+        }
+        becomeReady();
+    }
 
     private static void discover(BluetoothGatt g) {
         if (g != gatt || discovering) return;
@@ -366,6 +384,7 @@ public final class Ble {
         if (s != null) {
             writeChar = s.getCharacteristic(WRITE);
             notifyChar = s.getCharacteristic(NOTIFY);
+            bulkChar = s.getCharacteristic(NOTIFY_BULK);
         }
         return writeChar != null && notifyChar != null;
     }

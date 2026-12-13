@@ -1,7 +1,9 @@
-// Screens: Watch (find + connect), Faces (list, show, delete, install from a file), Log.
+// Screens: Watch (find + connect), Health (synced data per day), Faces (list, show, delete, install), Log.
 #include "app.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <ctime>
 #include <deque>
@@ -13,6 +15,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "health.h"
 #include "i18n.h"
 #include "imgui.h"
 #include "imgui_stdlib.h"
@@ -26,7 +29,7 @@ namespace {
 using platform::Device;
 using platform::LinkState;
 
-enum class Tab { Watch, Faces, Log };
+enum class Tab { Watch, Health, Faces, Log };
 
 struct State {
     std::mutex m;  // guards the fields filled from other threads
@@ -46,6 +49,13 @@ struct State {
     std::string confirmDelete;  // face waiting for "Delete?"
     std::string desktopPath;    // desktop: a face file to pack
     std::string desktopResult;
+
+    std::unique_ptr<health::Store> store;
+    std::atomic<int> healthVersion{0};  // bumped by the sync job
+    int shownVersion = -1;
+    std::vector<std::string> days;
+    std::string day;  // shown day
+    nlohmann::json dayData;
 } g;
 
 std::string Now() {
@@ -99,6 +109,28 @@ void InstallFile(const std::string& name, Bytes data) {
     });
 }
 
+// Everything a fresh connection needs: battery and firmware, the clock, faces, health data.
+void PostSync() {
+    g.session->Post(T("Syncing with the watch"), [](WatchSession& s) {
+        try {
+            s.ReadDeviceInfo();
+        } catch (const std::exception& e) {
+            Log(std::string("device info: ") + e.what());
+        }
+        try {
+            s.SetTime();
+        } catch (const std::exception& e) {
+            Log(std::string("time: ") + e.what());
+        }
+        s.ListFaces();
+        s.SyncHealth([](const health::Reply& r) {
+            g.store->Put(r);
+            g.healthVersion++;
+        });
+        g.healthVersion++;
+    });
+}
+
 // ---------------------------------------------------------------- top bar
 void DrawStatus() {
     LinkState link;
@@ -115,9 +147,14 @@ void DrawStatus() {
         ImGui::SameLine();
         ImGui::TextDisabled("%s", (g.lastName.empty() ? g.lastAddress : g.lastName).c_str());
     }
+    SessionStatus st = g.session->Status();
+    if (link == LinkState::Connected && st.battery >= 0) {
+        ImGui::SameLine();
+        const char* state = st.batteryState == 1 ? T("charging") : st.batteryState == 2 ? T("full") : "";
+        ImGui::TextDisabled("·  %s %d%% %s", T("Battery"), st.battery, state);
+    }
     if (!note.empty() && link != LinkState::Connected) ImGui::TextDisabled("%s", note.c_str());
 
-    SessionStatus st = g.session->Status();
     if (st.busy) {
         ImGui::TextUnformatted(st.task.c_str());
         if (st.progress >= 0) {
@@ -168,6 +205,216 @@ void DrawWatch() {
         if (ImGui::Selectable(label.c_str(), d.address == g.lastAddress, 0, ImVec2(0, Em() * 2.6f))) Connect(d);
         ImGui::PopID();
     }
+}
+
+// ---------------------------------------------------------------- Health tab
+using nlohmann::json;
+
+struct Point {
+    float t;  // seconds since midnight
+    float v;
+};
+
+std::vector<Point> Samples(const json& j) {
+    std::vector<Point> out;
+    if (!j.is_object() || !j.contains("samples")) return out;
+    float unit = j.value("unit", "min") == "s" ? 1.f : 60.f;
+    for (auto& s : j["samples"])
+        if (s.is_array() && s.size() == 2) out.push_back({s[0].get<float>() * unit, s[1].get<float>()});
+    return out;
+}
+
+// A 24-hour chart: line (gaps over maxGap seconds break it) or bars of barSec width.
+void DayChart(const char* id, const std::vector<Point>& pts, ImU32 col, bool bars = false, float barSec = 900, float maxGap = 1800) {
+    ImGui::PushID(id);
+    float w = ImGui::GetContentRegionAvail().x, h = Em() * 6;
+    ImVec2 p0 = ImGui::GetCursorScreenPos();
+    float labelW = ImGui::CalcTextSize("000").x + Em() * 0.3f;
+    ImVec2 a(p0.x + labelW, p0.y), b(p0.x + w, p0.y + h);
+    ImGui::Dummy(ImVec2(w, h + ImGui::GetTextLineHeightWithSpacing()));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImU32 grid = ImGui::GetColorU32(ImGuiCol_Separator, 0.6f), text = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    dl->AddRect(a, b, grid);
+    for (int hr = 0; hr <= 24; hr += 6) {
+        float x = a.x + (b.x - a.x) * hr / 24.f;
+        if (hr && hr < 24) dl->AddLine(ImVec2(x, a.y), ImVec2(x, b.y), grid);
+        char l[8];
+        std::snprintf(l, sizeof l, "%d", hr);
+        float tw = ImGui::CalcTextSize(l).x;
+        dl->AddText(ImVec2(std::clamp(x - tw / 2, a.x, b.x - tw), b.y + 2), text, l);
+    }
+    if (pts.empty()) {
+        ImGui::PopID();
+        return;
+    }
+    float lo = pts[0].v, hi = pts[0].v;
+    for (auto& p : pts) lo = std::min(lo, p.v), hi = std::max(hi, p.v);
+    if (bars) lo = 0;
+    if (hi - lo < 1) hi = lo + 1;
+    float pad = bars ? 0 : (hi - lo) * 0.1f;
+    lo -= pad, hi += pad;
+    auto X = [&](float t) { return a.x + (b.x - a.x) * std::clamp(t / 86400.f, 0.f, 1.f); };
+    auto Y = [&](float v) { return b.y - (b.y - a.y) * (v - lo) / (hi - lo); };
+    char l[16];
+    std::snprintf(l, sizeof l, "%.0f", hi);
+    dl->AddText(ImVec2(p0.x, a.y), text, l);
+    std::snprintf(l, sizeof l, "%.0f", lo);
+    dl->AddText(ImVec2(p0.x, b.y - ImGui::GetTextLineHeight()), text, l);
+    float thick = std::max(1.5f, Em() * 0.1f);
+    for (size_t i = 0; i < pts.size(); i++) {
+        if (bars) {
+            float x0 = X(pts[i].t), x1 = std::max(x0 + 1, X(pts[i].t + barSec) - 1);
+            if (pts[i].v > 0) dl->AddRectFilled(ImVec2(x0, Y(pts[i].v)), ImVec2(x1, b.y), col);
+        } else if (i && pts[i].t - pts[i - 1].t <= maxGap) {
+            dl->AddLine(ImVec2(X(pts[i - 1].t), Y(pts[i - 1].v)), ImVec2(X(pts[i].t), Y(pts[i].v)), col, thick);
+        } else {
+            dl->AddCircleFilled(ImVec2(X(pts[i].t), Y(pts[i].v)), thick * 1.2f, col);
+        }
+    }
+    ImGui::PopID();
+}
+
+void Big(const char* value, const char* label) {
+    ImGui::BeginGroup();
+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.6f);
+    ImGui::TextUnformatted(value);
+    ImGui::PopFont();
+    ImGui::TextDisabled("%s", label);
+    ImGui::EndGroup();
+}
+
+std::string Hm(int minutes) {
+    char b[16];
+    std::snprintf(b, sizeof b, "%d:%02d", minutes / 60, minutes % 60);
+    return b;
+}
+
+void Stats(const std::vector<Point>& pts, const char* unit) {
+    if (pts.empty()) return;
+    float lo = pts[0].v, hi = lo, sum = 0;
+    for (auto& p : pts) lo = std::min(lo, p.v), hi = std::max(hi, p.v), sum += p.v;
+    ImGui::TextDisabled("%s %.0f%s   %s %.0f%s   %s %.0f%s   (%d)", T("min"), lo, unit, T("avg"), sum / pts.size(), unit, T("max"), hi, unit,
+                        int(pts.size()));
+}
+
+bool Section(const char* title) {
+    ImGui::Spacing();
+    return ImGui::CollapsingHeader(title, ImGuiTreeNodeFlags_DefaultOpen);
+}
+
+void DrawHealth() {
+    int v = g.healthVersion.load();
+    if (v != g.shownVersion) {
+        g.shownVersion = v;
+        g.days = g.store->Days();
+        if (!g.days.empty() && std::find(g.days.begin(), g.days.end(), g.day) == g.days.end()) g.day = g.days.back();
+        g.dayData = g.day.empty() ? json::object() : g.store->Load(g.day);
+    }
+    SessionStatus st = g.session->Status();
+    bool connected = platform::BleTransport().Connected();
+    ImGui::BeginDisabled(!connected || st.busy);
+    if (ImGui::Button(T("Sync now"))) PostSync();
+    ImGui::EndDisabled();
+    if (!st.lastSync.empty()) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s %s", T("Last sync:"), st.lastSync.c_str());
+    }
+    if (g.days.empty()) {
+        ImGui::TextWrapped("%s", T("No health data yet. Connect the watch: it syncs on every connection."));
+        return;
+    }
+    // day picker
+    auto it = std::find(g.days.begin(), g.days.end(), g.day);
+    size_t idx = it == g.days.end() ? g.days.size() - 1 : size_t(it - g.days.begin());
+    float bw = Em() * 2.5f;
+    ImGui::BeginDisabled(idx == 0);
+    if (ImGui::Button("<", ImVec2(bw, 0))) idx--;
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(g.days[idx].c_str());
+    ImGui::SameLine();
+    ImGui::BeginDisabled(idx + 1 >= g.days.size());
+    if (ImGui::Button(">", ImVec2(bw, 0))) idx++;
+    ImGui::EndDisabled();
+    if (g.days[idx] != g.day) {
+        g.day = g.days[idx];
+        g.dayData = g.store->Load(g.day);
+    }
+    const json& d = g.dayData;
+    ImGui::BeginChild("##health", ImVec2(0, 0));
+
+    if (d.contains("activity") && Section(T("Activity"))) {
+        const json& a = d["activity"];
+        char b[32];
+        std::snprintf(b, sizeof b, "%d", a.value("steps", 0));
+        Big(b, T("steps"));
+        ImGui::SameLine(0, Em() * 2);
+        std::snprintf(b, sizeof b, "%.2f km", a.value("distance", 0) / 1000.0);
+        Big(b, T("distance"));
+        ImGui::SameLine(0, Em() * 2);
+        std::snprintf(b, sizeof b, "%d", a.value("kcal", 0));
+        Big(b, T("kcal"));
+        std::vector<Point> steps;
+        for (auto& i : a["items"]) steps.push_back({i[0].get<float>() * 60, i[1].get<float>()});
+        DayChart("steps", steps, IM_COL32(90, 200, 130, 255), true, a.value("interval", 15) * 60.f);
+    }
+    if (d.contains("heart") && Section(T("Heart rate"))) {
+        auto pts = Samples(d["heart"]);
+        Stats(pts, "");
+        int rest = d["heart"].value("resting", 0);
+        if (rest) ImGui::TextDisabled("%s %d", T("resting"), rest);
+        DayChart("hr", pts, IM_COL32(235, 90, 90, 255), false, 0, 900);
+    }
+    if (d.contains("sleep") && Section(T("Sleep"))) {
+        const json& sl = d["sleep"];
+        Big(Hm(sl.value("total", 0)).c_str(), T("asleep"));
+        ImGui::SameLine(0, Em() * 2);
+        Big((sl.value("fellAsleep", std::string()) + " - " + sl.value("wokeUp", std::string())).c_str(), "");
+        static const ImU32 col[5] = {0, IM_COL32(240, 160, 70, 255), IM_COL32(120, 180, 240, 255), IM_COL32(50, 90, 200, 255),
+                                     IM_COL32(170, 110, 230, 255)};
+        int total = 0;
+        for (auto& s : sl["stages"]) total += s[1].get<int>();
+        float w = ImGui::GetContentRegionAvail().x, h = Em() * 2;
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(w, h));
+        float x = p.x;
+        for (auto& s : sl["stages"]) {
+            int stage = s[0].get<int>(), m = s[1].get<int>();
+            float x1 = x + w * m / std::max(1, total);
+            float top = p.y + h * (stage == 1 ? 0.f : stage == 4 ? 0.2f : stage == 2 ? 0.4f : 0.6f);
+            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(x, top), ImVec2(x1, p.y + h), col[stage >= 1 && stage <= 4 ? stage : 2]);
+            x = x1;
+        }
+        const char* names[5] = {"", T("awake"), T("light"), T("deep"), T("REM")};
+        const char* keys[5] = {"", "awake", "light", "deep", "rem"};
+        for (int i = 1; i <= 4; i++) {
+            if (i > 1) ImGui::SameLine(0, Em());
+            ImVec2 q = ImGui::GetCursorScreenPos();
+            float e = Em() * 0.7f, dy = (ImGui::GetTextLineHeight() - e) / 2;
+            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(q.x, q.y + dy), ImVec2(q.x + e, q.y + dy + e), col[i]);
+            ImGui::Dummy(ImVec2(e, ImGui::GetTextLineHeight()));
+            ImGui::SameLine(0, Em() * 0.3f);
+            ImGui::Text("%s %s", names[i], Hm(sl.value(keys[i], 0)).c_str());
+        }
+    }
+    struct Small {
+        const char* key;
+        const char* title;
+        const char* unit;
+        ImU32 col;
+    };
+    const Small smalls[] = {{"spo2", T("Blood oxygen"), "%", IM_COL32(80, 190, 230, 255)},
+                            {"stress", T("Stress"), "", IM_COL32(230, 180, 60, 255)},
+                            {"hrv", T("Heart rate variability"), " ms", IM_COL32(200, 120, 200, 255)},
+                            {"noise", T("Noise"), " dB", IM_COL32(160, 160, 170, 255)}};
+    for (auto& s : smalls) {
+        if (!d.contains(s.key) || !Section(s.title)) continue;
+        auto pts = Samples(d[s.key]);
+        Stats(pts, s.unit);
+        DayChart(s.key, pts, s.col, false, 0, 4 * 3600);
+    }
+    ImGui::EndChild();
 }
 
 // ---------------------------------------------------------------- Faces tab
@@ -287,8 +534,8 @@ void AppInit() {
         if (!note.empty()) Log(note);
         if (s == LinkState::Off && g.session) g.session->OnDisconnected();
     };
-    cb.onNotify = [](const Bytes& b) {
-        if (g.session) g.session->OnNotify(b);
+    cb.onNotify = [](int channel, const Bytes& b) {
+        if (g.session) g.session->OnNotify(b, channel);
     };
     cb.onFile = [](const std::string& name, Bytes data) {
         std::lock_guard<std::mutex> l(g.m);
@@ -299,6 +546,7 @@ void AppInit() {
     g.session->SetEventHandler([](const Incoming& in) {
         Log(std::string("watch: ") + (in.v3 ? "cmd " + std::to_string(in.frame.cmd) + " " + Hex(in.frame.payload, 24) : Hex(in.raw, 24)));
     });
+    g.store = std::make_unique<health::Store>(platform::DataDir() + "health");
     platform::Init(cb);
     Log(std::string("LunaLink ") + LUNALINK_VERSION);
     if (platform::HasBluetooth() && !g.lastAddress.empty()) platform::Connect(g.lastAddress);
@@ -337,8 +585,8 @@ void AppFrame() {
             g.freshConnect = false;
         }
         if (fresh) {
-            g.switchTo = Tab::Faces;
-            g.session->Post(T("Reading faces"), [](WatchSession& s) { s.ListFaces(); });
+            if (g.tab == Tab::Watch) g.switchTo = Tab::Health;
+            PostSync();
         }
         if (picked) InstallFile(picked->first, std::move(picked->second));
     }
@@ -358,6 +606,10 @@ void AppFrame() {
         };
         if (tab(T("Watch"), Tab::Watch)) {
             DrawWatch();
+            ImGui::EndTabItem();
+        }
+        if (tab(T("Health"), Tab::Health)) {
+            DrawHealth();
             ImGui::EndTabItem();
         }
         if (tab(T("Faces"), Tab::Faces)) {

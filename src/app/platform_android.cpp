@@ -142,8 +142,8 @@ JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_Ble_nativeOnState(JNIEnv* env, 
         g_cb.onState(state == 2 ? LinkState::Connected : state == 1 ? LinkState::Connecting : LinkState::Off, Str(env, note));
 }
 
-JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_Ble_nativeOnNotify(JNIEnv* env, jclass, jbyteArray data) {
-    if (g_cb.onNotify) g_cb.onNotify(Arr(env, data));
+JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_Ble_nativeOnNotify(JNIEnv* env, jclass, jint channel, jbyteArray data) {
+    if (g_cb.onNotify) g_cb.onNotify(int(channel), Arr(env, data));
 }
 
 JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_Ble_nativeOnLog(JNIEnv* env, jclass, jstring text) {

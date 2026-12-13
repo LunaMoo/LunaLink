@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <ctime>
 #include <stdexcept>
 
 namespace ll {
@@ -20,6 +21,28 @@ std::vector<std::string> ParseFaceList(const Bytes& payload) {
     }
     flush();
     return names;
+}
+
+std::optional<DeviceInfo> ParseDeviceInfo(const Bytes& r) {
+    if (r.size() < 8 || r[0] != 0x02 || r[1] != 0x01) return std::nullopt;
+    DeviceInfo d;
+    d.id = int(GetU16LE(&r[2]));
+    d.firmware = r[4];
+    d.mode = r[5];
+    d.batteryState = r[6];
+    d.battery = r[7];
+    return d;
+}
+
+Bytes SetTimeCommand(int year, int month, int day, int hour, int min, int sec, int weekdayMon0, int utcOffsetMin) {
+    Bytes b = {0x03, 0x01};
+    PutU16LE(b, uint32_t(year));
+    for (int v : {month, day, hour, min, sec, weekdayMon0}) b.push_back(uint8_t(v));
+    Append(b, Bytes(4, 0));
+    int a = utcOffsetMin < 0 ? -utcOffsetMin : utcOffsetMin;
+    int hhmm = (a / 60) * 100 + a % 60;  // +01:00 -> 100, -05:30 -> -530
+    PutU16LE(b, uint32_t(uint16_t(int16_t(utcOffsetMin < 0 ? -hhmm : hhmm))));
+    return b;
 }
 
 WatchSession::WatchSession(Transport& t, LogFn log) : t_(t), log_(std::move(log)) {
@@ -42,11 +65,11 @@ void WatchSession::SetEventHandler(EventFn f) {
     event_ = std::move(f);
 }
 
-void WatchSession::OnNotify(const Bytes& chunk) {
+void WatchSession::OnNotify(const Bytes& chunk, int channel) {
     std::vector<Incoming> got;
     {
         std::lock_guard<std::mutex> l(m_);
-        asm_.Feed(chunk, [&](Incoming&& in) { got.push_back(std::move(in)); });
+        asm_[channel == 1 ? 1 : 0].Feed(chunk, [&](Incoming&& in) { got.push_back(std::move(in)); });
     }
     for (auto& in : got) {
         EventFn ev;
@@ -67,7 +90,8 @@ void WatchSession::OnDisconnected() {
     {
         std::lock_guard<std::mutex> l(m_);
         dropped_ = true;
-        asm_.Reset();
+        asm_[0].Reset();
+        asm_[1].Reset();
     }
     cv_.notify_all();
 }
@@ -159,15 +183,16 @@ std::optional<Incoming> WatchSession::Wait(const std::function<bool(const Incomi
     }
 }
 
-V3Frame WatchSession::Request(uint16_t command, const Bytes& payload, int timeoutMs) {
+V3Frame WatchSession::Request(uint16_t command, const Bytes& payload, int timeoutMs,
+                              const std::function<bool(const V3Frame&)>& match) {
     uint16_t seq;
     {
         std::lock_guard<std::mutex> l(m_);
         seq = nseq_++;
         waiting_ = true;
     }
-    WriteOrThrow(EncodeV3(command, seq, payload));
-    auto in = Wait([&](const Incoming& i) { return i.v3 && i.frame.cmd == command; }, timeoutMs);
+    for (auto& piece : SplitV3(EncodeV3(command, seq, payload), size_t(std::max(20, t_.Mtu() - 3)))) WriteOrThrow(piece);
+    auto in = Wait([&](const Incoming& i) { return i.v3 && i.frame.cmd == command && (!match || match(i.frame)); }, timeoutMs);
     if (!in) {
         char b[48];
         snprintf(b, sizeof b, "no reply to command 0x%04X", command);
@@ -247,6 +272,85 @@ void WatchSession::InstallFace(const std::string& name, const Bytes& lz, uint32_
     FaceCommand(cmd::kFaceSet, name);
     log_("now showing " + name);
     ListFaces();
+}
+
+Bytes WatchSession::RequestV2(const Bytes& command, int timeoutMs) {
+    {
+        std::lock_guard<std::mutex> l(m_);
+        waiting_ = true;
+    }
+    WriteOrThrow(command);
+    auto in = Wait([&](const Incoming& i) { return !i.v3 && i.raw.size() >= 2 && i.raw[0] == command[0] && i.raw[1] == command[1]; },
+                   timeoutMs);
+    if (!in) throw std::runtime_error("no reply to " + Hex(command, 2));
+    return std::move(in->raw);
+}
+
+DeviceInfo WatchSession::ReadDeviceInfo() {
+    auto d = ParseDeviceInfo(RequestV2({0x02, 0x01}));
+    if (!d) throw std::runtime_error("odd device info reply");
+    std::lock_guard<std::mutex> l(m_);
+    status_.battery = d->battery;
+    status_.batteryState = d->batteryState;
+    status_.firmware = d->firmware;
+    status_.deviceId = d->id;
+    return *d;
+}
+
+void WatchSession::SetTime() {
+    std::time_t now = std::time(nullptr);
+    std::tm loc{}, utc{};
+#ifdef _WIN32
+    localtime_s(&loc, &now);
+    gmtime_s(&utc, &now);
+#else
+    localtime_r(&now, &loc);
+    gmtime_r(&now, &utc);
+#endif
+    std::tm u = utc;
+    u.tm_isdst = loc.tm_isdst;  // compare like with like
+    int offsetMin = int(std::difftime(std::mktime(&loc), std::mktime(&u)) / 60);
+    int wd = (loc.tm_wday + 6) % 7;  // watch: Monday = 0
+    Bytes c = SetTimeCommand(loc.tm_year + 1900, loc.tm_mon + 1, loc.tm_mday, loc.tm_hour, loc.tm_min, loc.tm_sec, wd, offsetMin);
+    Bytes r = RequestV2(c);
+    if (r.size() >= 3 && r[2] != 0) throw std::runtime_error("the watch refused the time (code " + std::to_string(r[2]) + ")");
+    char b[64];
+    std::snprintf(b, sizeof b, "time set: %02d:%02d:%02d, UTC%+d min", loc.tm_hour, loc.tm_min, loc.tm_sec, offsetMin);
+    log_(b);
+}
+
+void WatchSession::SyncHealth(const std::function<void(const health::Reply&)>& got) {
+    const auto& order = health::SyncOrder();
+    int records = 0;
+    for (size_t ti = 0; ti < order.size(); ti++) {
+        health::Type t = order[ti];
+        SetProgress(float(ti) / float(order.size()));
+        uint8_t day = health::FirstDay(t);
+        for (int round = 0; round < 8; round++) {
+            auto isReply = [&](uint8_t op) {
+                return [=](const V3Frame& f) { return f.payload.size() >= 2 && f.payload[0] == op && f.payload[1] == t; };
+            };
+            V3Frame f = Request(health::kCmd, health::StartRequest(t, day), 30000, isReply(0));
+            auto r = health::ParseReply(f.payload);
+            if (r && r->items) {
+                records++;
+                got(*r);
+            }
+            V3Frame s = Request(health::kCmd, health::StopRequest(t, day), 8000, isReply(1));
+            auto st = health::ParseReply(s.payload);
+            if (!st || !st->more) break;
+            day = 0;  // the next older day
+        }
+    }
+    SetProgress(1);
+    char b[32];
+    std::time_t now = std::time(nullptr);
+    std::strftime(b, sizeof b, "%Y-%m-%d %H:%M", std::localtime(&now));
+    {
+        std::lock_guard<std::mutex> l(m_);
+        status_.lastSync = b;
+    }
+    log_("health sync: " + std::to_string(records) + " records");
 }
 
 }  // namespace ll

@@ -4,7 +4,9 @@
 //              crc = CRC16/CCITT-FALSE over everything after the 0x33 byte up to the crc
 //   D1 frame : D1 <op> ...      file transfer, not wrapped (see d1.h)
 //
-// Replies longer than one notification arrive in pieces; FrameAssembler joins them.
+// A v3 frame longer than one packet is cut into pieces; every piece after the first starts with
+// an extra 0x33 that is not part of the frame (realme Link's native code drops it, and adds it when
+// it sends). FrameAssembler joins incoming pieces, SplitV3 cuts outgoing frames.
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -25,6 +27,8 @@ struct V3Frame {
 };
 
 Bytes EncodeV3(uint16_t cmd, uint16_t nseq, const Bytes& payload);
+// Packets of at most `packet` bytes (MTU - 3) for one encoded frame.
+std::vector<Bytes> SplitV3(const Bytes& frame, size_t packet);
 
 // One complete message from the watch: either a v3 frame or a raw (D1 ...) notification.
 struct Incoming {

@@ -1,5 +1,6 @@
 #include "frame.h"
 
+#include <algorithm>
 #include <cstdio>
 
 namespace ll {
@@ -37,6 +38,21 @@ Bytes EncodeV3(uint16_t cmd, uint16_t nseq, const Bytes& payload) {
     return out;
 }
 
+std::vector<Bytes> SplitV3(const Bytes& frame, size_t packet) {
+    std::vector<Bytes> out;
+    if (packet < 8) packet = 8;
+    size_t off = std::min(packet, frame.size());
+    out.emplace_back(frame.begin(), frame.begin() + off);
+    while (off < frame.size()) {
+        size_t n = std::min(packet - 1, frame.size() - off);
+        Bytes p = {kV3Prefix};
+        p.insert(p.end(), frame.begin() + off, frame.begin() + off + n);
+        out.push_back(std::move(p));
+        off += n;
+    }
+    return out;
+}
+
 // whole magic present, or (partial = true) the bytes so far could still become it
 static bool StartsV3(const uint8_t* p, size_t n, bool partial = false) {
     if (n < 6 && !partial) return false;
@@ -64,7 +80,10 @@ void FrameAssembler::Feed(const Bytes& chunk, const std::function<void(Incoming&
         out(std::move(in));
         return;
     }
-    Append(pending_, chunk);
+    if (pending_.size() >= 6 && !chunk.empty() && chunk[0] == kV3Prefix)  // continuation piece
+        pending_.insert(pending_.end(), chunk.begin() + 1, chunk.end());
+    else
+        Append(pending_, chunk);
     while (!pending_.empty()) {
         if (!StartsV3(pending_.data(), pending_.size(), true)) {  // lost sync: hand the bytes over as they are
             Incoming in;

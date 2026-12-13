@@ -20,7 +20,7 @@ enum class LinkState { Off, Connecting, Connected };
 struct Callbacks {
     std::function<void(const Device&)> onDevice;                         // scan result (any thread)
     std::function<void(LinkState, const std::string& note)> onState;     // any thread
-    std::function<void(const Bytes&)> onNotify;                          // any thread
+    std::function<void(int, const Bytes&)> onNotify;  // channel (0 normal, 1 bulk), bytes; any thread
     std::function<void(const std::string& name, Bytes data)> onFile;     // a picked file (any thread)
     std::function<void(const std::string&)> onLog;                       // any thread
 };

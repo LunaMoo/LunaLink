@@ -7,9 +7,12 @@ watch faces, health data, notifications, music and more, without the restriction
 The watch speaks the VeryFit / IDO "protocol v3" with encryption turned off, so everything here is
 built from captures of realme Link's own traffic and confirmed on a real watch before it ships.
 
-## What works now (0.1)
+## What works now (0.1, in progress)
 
 - Find and connect to the watch (Android), reconnecting on its own when the link drops
+- On every connection: battery and firmware, the phone's time and time zone, faces, health sync
+- Health, kept on the phone per day: steps, distance and kcal (15-minute bars), heart rate through the day,
+  sleep (stages, fell asleep / woke up), blood oxygen, stress, HRV, noise
 - Watch faces: list the 10 slots, show one, delete one, install from a `.zip` face folder, `.iwf` or `.iwf.lz`
   (a face with the same name is replaced instead of filling another slot)
 - Desktop: pack a face folder into the `.iwf.lz` the watch takes (Bluetooth on desktop comes later)
@@ -38,7 +41,7 @@ installs over the old one.
 
 | Path | What |
 | --- | --- |
-| `src/core` | protocol: v3 frames, D1 file transfer, FastLZ/LZ4, face archives, the watch session |
+| `src/core` | protocol: v3 frames, D1 file transfer, FastLZ/LZ4, face archives, health records, the watch session |
 | `src/app` | Dear ImGui screens and the platform layer (Android through JNI) |
 | `android` | Gradle project, `Ble.java` (BluetoothGatt) and the activity |
 | `tests` | protocol tests: frames captured from realme Link, codecs, a simulated watch |

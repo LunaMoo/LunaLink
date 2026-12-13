@@ -5,11 +5,13 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <random>
 #include <thread>
 
 #include "d1.h"
 #include "frame.h"
+#include "health.h"
 #include "iwf.h"
 #include "session.h"
 
@@ -132,12 +134,38 @@ public:
     std::string wire;
     int writes = 0;
 
+    std::map<uint8_t, std::vector<Bytes>> health;  // type -> start-reply payloads, newest first
+    std::map<uint8_t, size_t> served;
+    Bytes timeCmd;
+
     bool Write(const Bytes& b, bool) override {
         writes++;
+        if (b.size() >= 2 && b[0] == 0x02 && b[1] == 0x01) {
+            Send(FromHex("02 01 D3 1F 01 01 00 51 01 00 01 00 5A 01 02 03 06 00 00 01"));
+            return true;
+        }
+        if (b.size() >= 2 && b[0] == 0x03 && b[1] == 0x01) {
+            timeCmd = b;
+            Send({0x03, 0x01, 0x00});
+            return true;
+        }
         if (b.size() >= 12 && b[0] == 0x33) {
             uint16_t c = uint16_t(GetU16LE(&b[8])), seq = uint16_t(GetU16LE(&b[10]));
             Bytes pl(b.begin() + 12, b.end() - 2);
-            if (c == cmd::kFaceList) {
+            if (c == health::kCmd) {
+                auto& list = health[pl[1]];
+                size_t& i = served[pl[1]];
+                if (pl[0] == 0) {
+                    Bytes r = i < list.size() ? list[i] : Bytes{0, pl[1], pl[2], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+                    r[0] = 0;
+                    r[2] = pl[2];
+                    Send(EncodeV3(c, seq, r));
+                } else {
+                    i++;
+                    Bytes r = {1, pl[1], pl[2], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, uint8_t(i < list.size() ? 1 : 0)};
+                    Send(EncodeV3(c, seq, r));
+                }
+            } else if (c == cmd::kFaceList) {
                 Bytes r = {0, uint8_t(faces.size())};
                 for (auto& f : faces) {
                     Bytes e(30, 0);
@@ -181,7 +209,10 @@ public:
     int Mtu() const override { return 185; }
     bool Connected() const override { return true; }
     void Send(const Bytes& f) {  // 20-byte notifications, like a small-MTU link
-        for (size_t o = 0; o < f.size(); o += 20) s->OnNotify(Bytes(f.begin() + o, f.begin() + std::min(f.size(), o + 20)));
+        if (f[0] == 0x33)
+            for (auto& p : SplitV3(f, 20)) s->OnNotify(p);
+        else
+            s->OnNotify(f);
     }
 };
 
@@ -223,6 +254,133 @@ static void TestSession() {
     CHECK(!s.Status().lastError.empty());  // the watch's refusal surfaces
 }
 
+// ---- framing of long frames: continuation pieces carry an extra 0x33
+static void TestSplit() {
+    Bytes pl(300);
+    for (size_t i = 0; i < pl.size(); i++) pl[i] = uint8_t(i % 3 ? 0x33 : i);  // lots of 0x33 inside
+    Bytes f = EncodeV3(4, 9, pl);
+    auto parts = SplitV3(f, 20);
+    CHECK(parts.size() > 10 && parts[0].size() == 20 && parts[1][0] == 0x33 && parts[1].size() == 20);
+    size_t sum = 0;
+    for (auto& p : parts) sum += p.size();
+    CHECK(sum == f.size() + parts.size() - 1);
+    FrameAssembler a;
+    std::vector<Incoming> out;
+    for (auto& p : parts) a.Feed(p, [&](Incoming&& i) { out.push_back(std::move(i)); });
+    CHECK(out.size() == 1 && out[0].crcOk && out[0].frame.payload == pl);
+    CHECK(SplitV3(EncodeV3(6, 1, {}), 244).size() == 1);
+}
+
+static health::Reply ReplyOf(const char* frameHex) {
+    Bytes f = FromHex(frameHex);
+    FrameAssembler a;
+    std::vector<Incoming> out;
+    a.Feed(f, [&](Incoming&& i) { out.push_back(std::move(i)); });
+    CHECK(out.size() == 1 && out[0].crcOk);
+    auto r = out.empty() ? std::nullopt : health::ParseReply(out[0].frame.payload);
+    CHECK(r.has_value());
+    return r ? *r : health::Reply{};
+}
+
+// Sleep 2026-12-11 as realme Link parsed it: 474 min, 32 stages (the log cut the frame, so the
+// data part is rebuilt from realme Link's own stage list).
+static Bytes SleepPayload() {
+    Bytes p = FromHex("00 09 00 00 00 20 00 2B 00 40 00 00 00 00");
+    Append(p, FromHex("00 01 EA 07 0C 0B 03 1B EA 07 0C 0B 0B 15 DA 01 17 00 E6 00 69 00 74 00 04 0D 0B 04 64 5A 20 00 00 41 00 00 01 1E 78 00 78 56 34"));
+    const int st[32][2] = {{2, 11}, {3, 22}, {4, 9},  {2, 16}, {3, 3},  {1, 5},  {3, 47}, {4, 10}, {2, 26}, {3, 44}, {4, 10},
+                           {2, 21}, {4, 18}, {2, 28}, {4, 9},  {2, 21}, {4, 10}, {2, 9},  {4, 14}, {2, 26}, {4, 9},  {2, 21},
+                           {4, 6},  {2, 23}, {4, 3},  {1, 3},  {4, 7},  {2, 9},  {1, 5},  {2, 15}, {1, 10}, {2, 4}};
+    for (auto& s : st) {
+        p.push_back(uint8_t(s[0]));
+        p.push_back(uint8_t(s[1]));
+    }
+    return p;
+}
+
+static void TestHealth() {
+    auto sleep = health::ParseReply(SleepPayload());
+    CHECK(sleep && sleep->items == 32 && sleep->head.size() == 43 && sleep->data.size() == 64);
+    if (sleep) {
+        CHECK(health::DateOf(*sleep) == "2026-12-11");
+        auto j = health::Decode(*sleep);
+        CHECK(j["total"] == 474 && j["fellAsleep"] == "03:27" && j["wokeUp"] == "11:21");
+        CHECK(j["stages"].size() == 32 && j["awake"] == 23 && j["light"] == 230);
+        CHECK(j["awake"].get<int>() + j["light"].get<int>() + j["deep"].get<int>() + j["rem"].get<int>() == 474);
+    }
+    // heart rate 2026-12-12 00:27: starts 00:03:08, 255-second gap markers between samples
+    auto hr = ReplyOf("33 DA AD DA AD 01 56 00 04 00 BE 00 00 03 01 00 00 09 00 2B 00 12 00 00 00 00 EA 07 0C 0C BC 00 00 00 01 44 59 14 00 6A 00 00 7C 00 00 8E 00 00 A0 00 00 12 00 00 00 00 00 64 5F 00 00 00 00 00 00 00 00 00 00 00 64 FF 00 4F 64 FF 00 52 64 FF 00 47 63 FF 00 60 5F 08 D5");
+    CHECK(health::DateOf(hr) == "2026-12-12");
+    auto hj = health::Decode(hr);
+    CHECK(hj["samples"].size() == 5 && hj["samples"][0] == nlohmann::json({188, 100}) && hj["samples"][4] == nlohmann::json({1536, 95}));
+    // daily activity 2026-12-10 05:01: header totals equal the sum of the 15-minute items
+    auto act = ReplyOf("33 DA AD DA AD 01 0F 01 04 00 12 00 00 08 01 00 00 15 00 24 00 D2 00 00 00 00 00 EA 07 0C 0A 00 00 0F 11 00 00 00 52 02 00 00 0B 00 00 00 00 00 00 00 15 00 79 00 00 00 00 00 00 00 00 00 00 00 00 00 03 00 00 00 1B 00 00 00 00 00 08 00 00 00 1F 00 00 00 00 00 08 00 00 00 20 00 00 00 00 00 07 00 00 00 1E 00 00 00 00 00 04 00 00 00 1C 00 00 00 00 00 03 00 00 00 1A 00 00 00 00 00 02 00 00 00 1A 00 00 00 00 00 03 00 00 00 1B 00 00 00 00 00 04 00 00 00 1B 00 00 00 00 00 07 00 00 00 1F 00 00 00 00 00 08 00 00 00 1F 00 00 00 00 00 06 00 00 00 1E 00 00 00 00 00 05 00 00 00 1C 00 00 0A 00 00 0A 00 04 00 22 00 00 00 00 00 07 00 00 00 1F 00 00 00 00 00 08 00 00 00 1F 00 00 00 00 00 06 00 00 00 1C 00 00 00 00 00 04 00 00 00 1C 00 00 07 00 00 07 00 07 00 1E 00 00 00 00 00 0A 00 00 00 22 00 00 00 00 00 01 00 00 00 04 00 67 31");
+    auto aj = health::Decode(act);
+    CHECK(health::DateOf(act) == "2026-12-10" && aj["steps"] == 17 && aj["kcal"] == 121 && aj["distance"] == 11 && aj["interval"] == 15);
+    int steps = 0, kcal = 0, dist = 0;
+    for (auto& it : aj["items"]) {
+        steps += it[1].get<int>();
+        kcal += it[2].get<int>();
+        dist += it[3].get<int>();
+    }
+    CHECK(aj["items"].size() == 21 && steps == 17 && kcal == 121 && dist == 11);
+    // HRV 2026-12-11: 15 items from 00:52, hourly, two 255-minute gap markers
+    auto hrv = ReplyOf("33 DA AD DA AD 01 4D 00 04 00 20 00 00 11 01 00 00 0F 00 16 00 1E 00 00 00 00 EA 07 0C 0B 34 00 00 00 1E 00 00 00 00 00 00 00 00 00 00 00 00 00 00 4A 3D 90 3D 51 3D 47 3D 42 3D 46 3D 43 41 5B 3E 30 3D 2D 3D 62 FF 00 FF 00 1A 3E 3D 43 FE 9B");
+    auto vj = health::Decode(hrv);
+    CHECK(hrv.items == 15 && vj["start"] == 52 && vj["samples"].size() == 13);
+    CHECK(vj["samples"][0] == nlohmann::json({52, 74}) && vj["samples"][1] == nlohmann::json({113, 144}));
+    // SpO2 2026-12-11: one reading, 96 %
+    auto o2 = ReplyOf("33 DA AD DA AD 01 28 00 04 00 0A 00 00 01 01 00 00 01 00 0D 00 02 00 00 00 00 EA 07 0C 0B B8 00 00 00 01 02 00 00 00 00 60 A3 09");
+    auto oj = health::Decode(o2);
+    CHECK(oj["samples"].size() == 1 && oj["samples"][0][1] == 96 && oj["start"] == 184);
+    // stop reply: "an older day is waiting"
+    auto stop = health::ParseReply(FromHex("01 02 01 00 00 01 00 11 00 00 00 00 00 01"));
+    CHECK(stop && stop->more && stop->items == 1);
+
+    // store: two types land in the same day file; days list
+    auto dir = std::filesystem::temp_directory_path() / "lunalink_health_test";
+    std::filesystem::remove_all(dir);
+    health::Store store(dir.string());
+    store.Put(*sleep);
+    store.Put(o2);
+    store.Put(act);
+    auto day = store.Load("2026-12-11");
+    CHECK(day.contains("sleep") && day.contains("spo2") && day["raw"].contains("09"));
+    CHECK(store.Days() == std::vector<std::string>({"2026-12-10", "2026-12-11"}));
+    std::filesystem::remove_all(dir);
+}
+
+static void TestV2() {
+    auto d = ParseDeviceInfo(FromHex("02 01 D3 1F 01 01 00 51 01 00 01 00 5A 01 02 03 06 00 00 01"));
+    CHECK(d && d->id == 0x1FD3 && d->battery == 81 && d->firmware == 1 && d->batteryState == 0);
+    // realme Link, Thursday 2026-12-10 05:01:31, UTC+1
+    CHECK(SetTimeCommand(2026, 12, 10, 5, 1, 31, 3, 60) == FromHex("03 01 EA 07 0C 0A 05 01 1F 03 00 00 00 00 64 00"));
+    Bytes neg = SetTimeCommand(2026, 1, 1, 0, 0, 0, 3, -330);
+    CHECK(int16_t(GetU16LE(&neg[14])) == -530);
+}
+
+static void TestSessionHealth() {
+    FakeWatch w;
+    WatchSession s(w, [](const std::string&) {});
+    w.s = &s;
+    w.health[health::Sleep] = {SleepPayload()};
+    Bytes older = SleepPayload();
+    older[14 + 11] = 10;  // woke up a day earlier
+    w.health[health::Sleep].push_back(older);
+    std::vector<health::Reply> got;
+    s.Post("sync", [&](WatchSession& x) {
+        x.ReadDeviceInfo();
+        x.SetTime();
+        x.SyncHealth([&](const health::Reply& r) { got.push_back(r); });
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    WaitIdle(s);
+    auto st = s.Status();
+    if (!st.lastError.empty()) std::printf("  session error: %s\n", st.lastError.c_str());
+    CHECK(st.lastError.empty() && st.battery == 81 && !st.lastSync.empty());
+    CHECK(w.timeCmd.size() == 16);
+    CHECK(got.size() == 2 && health::DateOf(got[0]) == "2026-12-11" && health::DateOf(got[1]) == "2026-12-10");
+}
+
 static Bytes ReadFile(const std::filesystem::path& p) {
     std::ifstream f(p, std::ios::binary);
     return Bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -244,6 +402,10 @@ int main(int argc, char** argv) {
     TestCodecs();
     TestArchive();
     TestSession();
+    TestSplit();
+    TestHealth();
+    TestV2();
+    TestSessionHealth();
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

@@ -26,7 +26,8 @@ set(JSON_Install OFF CACHE INTERNAL "")
 FetchContent_MakeAvailable(nlohmann_json)
 # miniz release archive: one amalgamated miniz.c / miniz.h
 FetchContent_Declare(miniz URL https://github.com/richgel999/miniz/releases/download/3.0.2/miniz-3.0.2.zip
-    URL_HASH SHA256=ada38db0b703a56d3dd6d57bf84a9c5d664921d870d8fea4db153979fb5332c5)
+    URL_HASH SHA256=ada38db0b703a56d3dd6d57bf84a9c5d664921d870d8fea4db153979fb5332c5
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_GetProperties(miniz)
 if(NOT miniz_POPULATED)
     FetchContent_Populate(miniz)
@@ -42,7 +43,7 @@ add_library(lunalink_core STATIC
     src/core/frame.cpp
     src/core/d1.cpp
     src/core/iwf.cpp
-    src/core/session.cpp
+    src/core/session.cpp src/core/health.cpp
     src/core/third_party.cpp
     ${miniz_SOURCE_DIR}/miniz.c
 )

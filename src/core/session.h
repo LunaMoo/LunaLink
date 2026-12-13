@@ -15,6 +15,7 @@
 
 #include "d1.h"
 #include "frame.h"
+#include "health.h"
 
 namespace ll {
 
@@ -43,7 +44,20 @@ struct SessionStatus {
     bool facesKnown = false;
     std::vector<std::string> faces;
     std::string lastError;
+    // from the watch's device info / battery replies; -1 until read
+    int battery = -1;       // %
+    int batteryState = -1;  // 0 normal, 1 charging, 2 full, 3 low
+    int firmware = -1;
+    int deviceId = -1;
+    std::string lastSync;  // local time of the last finished health sync
 };
+
+struct DeviceInfo {
+    int id = 0, firmware = 0, mode = 0, batteryState = 0, battery = 0;
+};
+std::optional<DeviceInfo> ParseDeviceInfo(const Bytes& reply);  // "02 01 ..." reply
+// "03 01" set-time command for a local time; utcOffsetMin = local - UTC in minutes
+Bytes SetTimeCommand(int year, int month, int day, int hour, int min, int sec, int weekdayMon0, int utcOffsetMin);
 
 class WatchSession {
 public:
@@ -53,7 +67,7 @@ public:
     WatchSession(Transport& t, LogFn log);
     ~WatchSession();
 
-    void OnNotify(const Bytes& chunk);  // any thread
+    void OnNotify(const Bytes& chunk, int channel = 0);  // any thread; each channel joins its own pieces
     void OnDisconnected();              // any thread: fails whatever waits
     void SetEventHandler(EventFn f);
 
@@ -62,7 +76,14 @@ public:
     SessionStatus Status() const;
 
     // ---- blocking commands: only from Post()ed jobs; throw std::runtime_error on failure
-    V3Frame Request(uint16_t command, const Bytes& payload, int timeoutMs = 8000);
+    V3Frame Request(uint16_t command, const Bytes& payload, int timeoutMs = 8000,
+                    const std::function<bool(const V3Frame&)>& match = nullptr);
+    // Old-style command "cmd key ..." (no framing); the reply starts with the same two bytes.
+    Bytes RequestV2(const Bytes& command, int timeoutMs = 5000);
+    DeviceInfo ReadDeviceInfo();  // also updates battery/firmware in Status()
+    void SetTime();               // the phone's local time and time zone
+    // Reads every health type, newest day first, then each older day the watch still holds.
+    void SyncHealth(const std::function<void(const health::Reply&)>& got);
     std::vector<std::string> ListFaces();
     void FaceCommand(uint8_t operate, const std::string& name);
     // D1 transfer; progress gets 0..1
@@ -81,7 +102,7 @@ private:
     Transport& t_;
     LogFn log_;
     EventFn event_;
-    FrameAssembler asm_;
+    FrameAssembler asm_[2];
     uint16_t nseq_ = 1;
 
     mutable std::mutex m_;
