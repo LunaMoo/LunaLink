@@ -191,7 +191,21 @@ void Companion::Handle(const Incoming& in) {
     if (auto e = music::ParseEvent(r)) {
         using K = music::Key;
         switch (e->key) {
-            case K::Play: log_("watch: play"); platform::MediaCommand(1, 0); break;
+            case K::Play: {
+                bool blocked;
+                {
+                    std::lock_guard<std::mutex> l(m_);
+                    blocked = !playingBeforeAi_ && std::chrono::steady_clock::now() < guardUntil_;
+                }
+                // the watch asks for music back when its assistant closes; hold it until the answer is over
+                if (blocked) {
+                    log_("watch: play (held back during the assistant)");
+                    break;
+                }
+                log_("watch: play");
+                platform::MediaCommand(1, 0);
+                break;
+            }
             case K::Pause: log_("watch: pause"); platform::MediaCommand(2, 0); break;
             case K::Stop: log_("watch: stop"); platform::MediaCommand(3, 0); break;
             case K::Previous: log_("watch: previous"); platform::MediaCommand(4, 0); break;
@@ -312,7 +326,9 @@ void Companion::Answer(const Job& j) {
     }
     {
         std::lock_guard<std::mutex> l(m_);
-        guardUntil_ = std::chrono::steady_clock::now() + std::chrono::seconds(20);  // the watch resumes music after this
+        // the watch asks for music right after its assistant closes; keep it off while the answer is read out
+        int speech = c.speakAnswers ? static_cast<int>(res.answer.size()) / 12 : 0;
+        guardUntil_ = std::chrono::steady_clock::now() + std::chrono::seconds(20 + speech);
     }
 }
 
