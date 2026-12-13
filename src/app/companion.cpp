@@ -107,7 +107,7 @@ void Companion::Loop() {
         bool have = false;
         {
             std::unique_lock<std::mutex> l(m_);
-            cv_.wait_for(l, std::chrono::seconds(1), [&] { return quit_ || !items_.empty(); });
+            cv_.wait_for(l, std::chrono::milliseconds(250), [&] { return quit_ || !items_.empty(); });
             if (quit_) return;
             if (!items_.empty()) {
                 item = std::move(items_.front());
@@ -130,7 +130,14 @@ void Companion::Loop() {
         // like realme Link: the position again every 5 s while something plays; also notices playback
         // starting when this build cannot follow other apps' sessions
         auto now = std::chrono::steady_clock::now();
-        if (now - lastRefresh >= std::chrono::seconds(5)) {
+        bool guarding;
+        {
+            std::lock_guard<std::mutex> l(m_);
+            guarding = !playingBeforeAi_ && now < guardUntil_;
+        }
+        // around the assistant, look twice a second, so music the watch starts is stopped at once
+        auto every = guarding ? std::chrono::milliseconds(500) : std::chrono::milliseconds(5000);
+        if (now - lastRefresh >= every) {
             lastRefresh = now;
             if (t_.Connected()) platform::MediaRefresh();
         }
