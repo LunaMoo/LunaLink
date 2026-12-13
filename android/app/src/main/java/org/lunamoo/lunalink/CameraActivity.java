@@ -167,6 +167,21 @@ public class CameraActivity extends ComponentActivity {
         });
     }
 
+    // A watch or remote paired as a Bluetooth keyboard presses volume up (or the camera key) for the shutter.
+    @Override
+    public boolean onKeyDown(int keyCode, android.view.KeyEvent event) {
+        switch (keyCode) {
+            case android.view.KeyEvent.KEYCODE_VOLUME_UP:
+            case android.view.KeyEvent.KEYCODE_VOLUME_DOWN:
+            case android.view.KeyEvent.KEYCODE_CAMERA:
+            case android.view.KeyEvent.KEYCODE_ENTER:
+            case android.view.KeyEvent.KEYCODE_DPAD_CENTER:
+                if (event.getRepeatCount() == 0) shoot(1);
+                return true;
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();

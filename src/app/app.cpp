@@ -562,9 +562,14 @@ void DrawAssistant() {
         ImGui::TextUnformatted(T("Extra instructions for the assistant"));
         ImGui::InputTextMultiline("##instr", &c.instructions, ImVec2(-1, Em() * 5));
     }
-    if (WideButton(T("Save"))) {
-        g.companion->SetAssistant(c);
-        SaveSettings();
+    {  // changes apply at once; written to disk when no field is being edited
+        static std::string applied = g.aiEdit.ToJson().dump();
+        std::string now = c.ToJson().dump();
+        if (now != applied && !ImGui::IsAnyItemActive()) {
+            applied = now;
+            g.companion->SetAssistant(c);
+            SaveSettings();
+        }
     }
     ImGui::SeparatorText(T("Try it"));
     ImGui::SetNextItemWidth(-Em() * 6);

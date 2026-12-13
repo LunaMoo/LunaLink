@@ -90,14 +90,27 @@ final class Media {
         push();
     }
 
+    private static boolean everPlayed;  // without a session: music was heard since LunaLink started
+
     private static void push() {
         if (!LunaLinkActivity.nativeReady) return;
         int state = 3, pos = 0, dur = 0, vol = 0, max = 0;
         String title = "", artist = "", app = "";
-        if (ctx != null) {
-            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        Context ac = ctx != null ? ctx : LunaLinkActivity.instance();
+        AudioManager am = ac == null ? null : (AudioManager) ac.getSystemService(Context.AUDIO_SERVICE);
+        if (am != null) {
             vol = am.getStreamVolume(AudioManager.STREAM_MUSIC);
             max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        }
+        if (controller == null && am != null) {
+            // No notification access: Android still says whether something plays, which is enough for the
+            // watch to show its music screen and send its buttons (they reach the player as media keys).
+            boolean active = am.isMusicActive();
+            everPlayed |= active;
+            if (active || everPlayed) {
+                state = active ? 1 : 2;
+                title = ac.getString(R.string.music_on_phone);
+            }
         }
         MediaController c = controller;
         if (c != null) {
@@ -195,6 +208,7 @@ final class Media {
             AudioManager am = (AudioManager) ac.getSystemService(Context.AUDIO_SERVICE);
             am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
             am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
+            main.postDelayed(Media::push, 700);  // the player has reacted by then
         });
     }
 }

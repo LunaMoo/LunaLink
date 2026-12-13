@@ -130,16 +130,12 @@ void Companion::Loop() {
                 if (cameraOpen_) s_.Send(music::CameraReady(true));
             }
         }
-        // like realme Link: the position again every 5 s while something plays
+        // like realme Link: the position again every 5 s while something plays; also notices playback
+        // starting when this build cannot follow other apps' sessions
         auto now = std::chrono::steady_clock::now();
         if (now - lastRefresh >= std::chrono::seconds(5)) {
             lastRefresh = now;
-            bool playing;
-            {
-                std::lock_guard<std::mutex> l(m_);
-                playing = media_.state == music::Playing;
-            }
-            if (playing && t_.Connected()) platform::MediaRefresh();
+            if (t_.Connected()) platform::MediaRefresh();
         }
     }
 }
@@ -182,12 +178,15 @@ void Companion::Handle(const Incoming& in) {
     if (auto e = music::ParseEvent(r)) {
         using K = music::Key;
         switch (e->key) {
-            case K::Play: platform::MediaCommand(1, 0); break;
-            case K::Pause: platform::MediaCommand(2, 0); break;
-            case K::Stop: platform::MediaCommand(3, 0); break;
-            case K::Previous: platform::MediaCommand(4, 0); break;
-            case K::Next: platform::MediaCommand(5, 0); break;
-            case K::Volume: platform::MediaCommand(15, e->volumePercent); break;
+            case K::Play: log_("watch: play"); platform::MediaCommand(1, 0); break;
+            case K::Pause: log_("watch: pause"); platform::MediaCommand(2, 0); break;
+            case K::Stop: log_("watch: stop"); platform::MediaCommand(3, 0); break;
+            case K::Previous: log_("watch: previous"); platform::MediaCommand(4, 0); break;
+            case K::Next: log_("watch: next"); platform::MediaCommand(5, 0); break;
+            case K::Volume:
+                log_("watch: volume " + std::to_string(e->volumePercent) + "%");
+                platform::MediaCommand(15, e->volumePercent);
+                break;
             case K::OpenCamera:
                 log_("watch: open the camera");
                 platform::CameraOpen();
@@ -229,6 +228,7 @@ void Companion::Handle(const Incoming& in) {
         return;
     }
     if (r.size() >= 2 && r[0] == 0x07 && r[1] == 0x40) return;  // "data changed": the next sync reads it
+    if (!r.empty() && r[0] == 0x06) return;                     // the watch's acks of 06 01 / 06 02
     log_("watch: " + Hex(r, 24));
 }
 
