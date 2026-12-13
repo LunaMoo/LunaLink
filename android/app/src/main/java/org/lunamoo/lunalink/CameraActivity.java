@@ -167,19 +167,19 @@ public class CameraActivity extends ComponentActivity {
         });
     }
 
-    // A watch or remote paired as a Bluetooth keyboard presses volume up (or the camera key) for the shutter.
+    // The watch is also paired as a Bluetooth input device (HID): its shutter arrives as a key press.
+    // Which key is not known yet, so any key but the system ones takes a photo, and its name is shown.
     @Override
-    public boolean onKeyDown(int keyCode, android.view.KeyEvent event) {
-        switch (keyCode) {
-            case android.view.KeyEvent.KEYCODE_VOLUME_UP:
-            case android.view.KeyEvent.KEYCODE_VOLUME_DOWN:
-            case android.view.KeyEvent.KEYCODE_CAMERA:
-            case android.view.KeyEvent.KEYCODE_ENTER:
-            case android.view.KeyEvent.KEYCODE_DPAD_CENTER:
-                if (event.getRepeatCount() == 0) shoot(1);
-                return true;
+    public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        int k = e.getKeyCode();
+        boolean system = k == android.view.KeyEvent.KEYCODE_BACK || k == android.view.KeyEvent.KEYCODE_HOME
+            || k == android.view.KeyEvent.KEYCODE_APP_SWITCH || k == android.view.KeyEvent.KEYCODE_POWER;
+        if (system) return super.dispatchKeyEvent(e);
+        if (e.getAction() == android.view.KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+            status.setText(android.view.KeyEvent.keyCodeToString(k));
+            shoot(1);
         }
-        return super.onKeyDown(keyCode, event);
+        return true;
     }
 
     @Override
