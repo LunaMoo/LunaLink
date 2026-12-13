@@ -33,6 +33,7 @@ struct Callbacks {
     std::function<void(const std::string& name, Bytes data)> onFile;     // a picked file (any thread)
     std::function<void(const std::string&)> onLog;                       // any thread
     std::function<void(const Media&)> onMedia;                           // any thread
+    std::function<void(int id, const std::string& text)> onText;        // a native text dialog closed with OK
 };
 
 void Init(const Callbacks& cb);
@@ -43,7 +44,11 @@ void Connect(const std::string& address);
 void Disconnect();
 Transport& BleTransport();
 void PickFile();              // result through Callbacks::onFile
-void SaveFile(const std::string& name, const Bytes& data);  // Android: "save as" screen; desktop: next to the data dir
+void SaveFile(const std::string& name, const Bytes& data);
+// Android: edits text in a native dialog (kind: 0 line, 1 key/secret, 2 several lines); the result comes through
+// Callbacks::onText with the same id. Desktop: unused (ImGui's own fields work there).
+void EditText(int id, const std::string& title, const std::string& value, int kind, const std::string& ok,
+              const std::string& cancel);  // Android: "save as" screen; desktop: next to the data dir
 std::string Language();       // "pl", "en", ...
 std::string DataDir();        // where settings live, ends with a separator
 bool Mobile();

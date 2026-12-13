@@ -38,6 +38,7 @@ bool HasMediaAccess() { return false; }
 void AskMediaAccess() {}
 void MediaRefresh() {}
 void MediaCommand(int, int) {}
+void EditText(int, const std::string&, const std::string&, int, const std::string&, const std::string&) {}
 bool HealthConnectAvailable() { return false; }
 bool HealthConnectGranted() { return false; }
 void HealthConnectAsk() {}

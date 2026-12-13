@@ -153,6 +153,16 @@ void HealthConnectWrite(const std::string& dayJson) {
     CallVoid(g_hc, "write", "(Ljava/lang/String;)V", s);
     env->DeleteLocalRef(s);
 }
+void EditText(int id, const std::string& title, const std::string& value, int kind, const std::string& ok,
+              const std::string& cancel) {
+    JNIEnv* env = Env();
+    if (!env) return;
+    jstring t = env->NewStringUTF(title.c_str()), v = env->NewStringUTF(value.c_str()), o = env->NewStringUTF(ok.c_str()),
+            c = env->NewStringUTF(cancel.c_str());
+    CallVoid(g_activity, "editText", "(ILjava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;)V", jint(id), t,
+             v, jint(kind), o, c);
+    for (jstring s : {t, v, o, c}) env->DeleteLocalRef(s);
+}
 void AskMediaAccess() { CallVoid(g_media, "askAccess", "()V"); }
 void MediaRefresh() { CallVoid(g_media, "refresh", "()V"); }
 void MediaCommand(int key, int value) { CallVoid(g_media, "command", "(II)V", jint(key), jint(value)); }
@@ -254,6 +264,10 @@ JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_Media_nativeOnMedia(JNIEnv* env
     m.volume = vol;
     m.maxVolume = maxVol;
     if (g_ready && g_cb.onMedia) g_cb.onMedia(m);
+}
+
+JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_LunaLinkActivity_nativeOnText(JNIEnv* env, jclass, jint id, jstring text) {
+    if (g_ready && g_cb.onText) g_cb.onText(int(id), Str(env, text));
 }
 
 JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_LunaLinkActivity_nativeOnFile(JNIEnv* env, jclass, jstring name,

@@ -74,6 +74,42 @@ public class LunaLinkActivity extends SDLActivity {
         });
     }
 
+    static native void nativeOnText(int id, String text);
+
+    /**
+     * Called from native code: an Android text box in a dialog (paste, selection and the keyboard work as everywhere
+     * else, which Dear ImGui's own fields cannot offer on a phone). The text comes back through nativeOnText.
+     */
+    static void editText(int id, String title, String value, int kind, String ok, String cancel) {
+        LunaLinkActivity a = instance;
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            android.widget.EditText e = new android.widget.EditText(a);
+            e.setText(value);
+            e.setSelection(e.getText().length());
+            int type = android.text.InputType.TYPE_CLASS_TEXT;
+            if (kind == 1) type |= android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+            if (kind == 2) type |= android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
+            e.setInputType(type);
+            if (kind == 2) e.setMinLines(3);
+            int pad = (int) (20 * a.getResources().getDisplayMetrics().density);
+            android.widget.FrameLayout box = new android.widget.FrameLayout(a);
+            box.setPadding(pad, pad / 2, pad, 0);
+            box.addView(e);
+            android.app.AlertDialog d = new android.app.AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(title)
+                .setView(box)
+                .setPositiveButton(ok, (dlg, w) -> nativeOnText(id, e.getText().toString()))
+                .setNegativeButton(cancel, null)
+                .create();
+            d.setOnShowListener(x -> {
+                e.requestFocus();
+                d.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+            });
+            d.show();
+        });
+    }
+
     /** Called from native code: the system "save as" screen; the bytes go to the place the user picks. */
     static void saveFile(String name, byte[] data) {
         LunaLinkActivity a = instance;

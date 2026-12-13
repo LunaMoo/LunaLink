@@ -45,6 +45,7 @@ struct State {
     std::string linkNote;
     std::deque<std::string> log;
     std::optional<std::pair<std::string, Bytes>> picked;
+    std::map<int, std::string> edited;  // native text dialogs that closed with OK
     bool freshConnect = false;
     bool libraryChanged = false;
 
@@ -766,10 +767,47 @@ void DrawFaces() {
 }
 
 // ---------------------------------------------------------------- Assistant tab
+// A text field. On a phone it is a box that opens Android's own text dialog (paste works there); ImGui's field
+// elsewhere. kind: 0 one line, 1 a key (shown masked), 2 several lines.
+bool TextField(const char* id, const char* title, std::string& value, int kind = 0, float height = 0) {
+    if (!platform::Mobile()) {
+        ImGui::SetNextItemWidth(-1);
+        if (kind == 2) return ImGui::InputTextMultiline(id, &value, ImVec2(-1, height > 0 ? height : Em() * 5));
+        return ImGui::InputText(id, &value, kind == 1 ? ImGuiInputTextFlags_Password : 0);
+    }
+    int key = int(ImGui::GetID(id));
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> l(g.m);
+        if (auto it = g.edited.find(key); it != g.edited.end()) {
+            changed = it->second != value;
+            value = it->second;
+            g.edited.erase(it);
+        }
+    }
+    std::string shown = value;
+    if (kind == 1 && shown.size() > 8) shown = shown.substr(0, 4) + std::string(8, '*') + shown.substr(shown.size() - 4);
+    else if (kind == 1) shown = std::string(shown.size(), '*');
+    ImGui::PushID(id);
+    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::GetStyleColorVec4(ImGuiCol_FrameBgHovered));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImGui::GetStyleColorVec4(ImGuiCol_FrameBgActive));
+    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0, kind == 2 ? 0.0f : 0.5f));
+    float h = kind == 2 ? (height > 0 ? height : Em() * 5) : 0;
+    std::string label = (shown.empty() ? std::string(" ") : shown) + "##box";
+    if (kind == 2) ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
+    if (ImGui::Button(label.c_str(), ImVec2(-1, h)))
+        platform::EditText(key, title, value, kind, T("OK"), T("Cancel"));
+    if (kind == 2) ImGui::PopTextWrapPos();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(3);
+    ImGui::PopID();
+    return changed;
+}
+
 void KeyField(const char* label, std::string& key) {
     ImGui::TextUnformatted(label);
-    ImGui::SetNextItemWidth(-1);
-    ImGui::InputText((std::string("##") + label).c_str(), &key, ImGuiInputTextFlags_Password);
+    TextField((std::string("##") + label).c_str(), label, key, 1);
 }
 
 void DrawAssistant() {
@@ -806,8 +844,7 @@ void DrawAssistant() {
     if (ImGui::CollapsingHeader(T("Models and instructions"))) {
         auto field = [](const char* label, std::string& v) {
             ImGui::TextUnformatted(label);
-            ImGui::SetNextItemWidth(-1);
-            ImGui::InputText((std::string("##") + label).c_str(), &v);
+            TextField((std::string("##") + label).c_str(), label, v);
         };
         field("Gemini", c.geminiModel);
         field("OpenAI", c.openaiModel);
@@ -816,7 +853,7 @@ void DrawAssistant() {
         field("Groq", c.groqModel);
         field(T("Groq speech to text"), c.groqSpeechModel);
         ImGui::TextUnformatted(T("Extra instructions for the assistant"));
-        ImGui::InputTextMultiline("##instr", &c.instructions, ImVec2(-1, Em() * 5));
+        TextField("##instr", T("Extra instructions for the assistant"), c.instructions, 2);
     }
     {  // changes apply at once; written to disk when no field is being edited
         static std::string applied = g.aiEdit.ToJson().dump();
@@ -828,9 +865,7 @@ void DrawAssistant() {
         }
     }
     ImGui::SeparatorText(T("Try it"));
-    ImGui::SetNextItemWidth(-Em() * 6);
-    ImGui::InputText("##q", &g.aiQuestion);
-    ImGui::SameLine();
+    TextField("##q", T("Try it"), g.aiQuestion);
     bool thinking = g.companion->Thinking();
     ImGui::BeginDisabled(thinking || g.aiQuestion.empty());
     if (ImGui::Button(T("Ask"), ImVec2(-1, 0))) {
@@ -901,6 +936,10 @@ void AppInit() {
         g.picked = std::make_pair(name, std::move(data));
     };
     cb.onLog = [](const std::string& s) { Log(s); };
+    cb.onText = [](int id, const std::string& text) {
+        std::lock_guard<std::mutex> l(g.m);
+        g.edited[id] = text;
+    };
     cb.onMedia = [](const platform::Media& m) {
         if (g.companion) g.companion->OnMedia(m);
     };
