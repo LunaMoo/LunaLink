@@ -85,12 +85,21 @@ realme Link sends `03 63` heart rate monitoring and alerts, `03 44` all-day SpO2
 interval to the S5. Reminders seen in the same log, not built yet: `03 60` drink water, `03 47` sedentary,
 `03 42` menstrual cycle.
 
+## Find, world clock, workouts (built: `src/core/extras.h`, layouts there)
+
+From the 2026-12-14 log: `06 04 00 00 00 00` finds the watch; the watch sends `07 02 00 0F` when it looks for
+the phone and `07 02 01 0F` when that stops; `03 49` / `02 EA` write and read the nine workout auto-detection
+switches; v3 `0x3B` is the world clock (UTC offset in minutes, sunrise/sunset, coordinates); v3 `0x41` reads
+and writes the watch's workout list (IDO sport types, the first N shown).
+
+Also in that log, not built: v3 `0x36` a schedule reminder (date, time, title), v3 `0x3C` the list of apps
+whose notifications the watch shows, with each app's 60x60 icon sent by D1 as `1.msg` (02 E9 asks about one).
+No notification itself was captured.
+
 ## Other commands seen 2026-12-13 (not built yet)
 
 | Command | What it carries |
 | --- | --- |
-| v3 `0x3B` | world clock: cities with name, UTC offset and coordinates |
-| v3 `0x41` | alarms: `00 01` read, `00 02` write |
 | v3 `0x0FFF` | quick replies: list of (index, length, UTF-8 text) |
 | v3 `0x39` | contacts: (number, name) entries in packs |
 | v3 `0x62` | mini apps: `02 03` list, `02 02` delete by package name |

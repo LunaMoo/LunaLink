@@ -6,6 +6,7 @@
 
 #include "i18n.h"
 #include "music.h"
+#include "extras.h"
 
 namespace ll {
 
@@ -339,6 +340,11 @@ void Companion::Handle(const Incoming& in) {
         return;
     }
     const Bytes& r = in.raw;
+    if (auto f = extras::FindPhone(r)) {
+        log_(*f ? "watch: find my phone" : "watch: stopped looking for the phone");
+        platform::RingPhone(*f);
+        return;
+    }
     if (auto e = music::ParseEvent(r)) {
         using K = music::Key;
         switch (e->key) {

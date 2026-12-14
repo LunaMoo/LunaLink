@@ -61,6 +61,9 @@ assistant::HttpRequest ForecastRequest(double lat, double lon);
 // now: the reading's local time (month..second, weekday) comes from the caller.
 bool ParseForecast(const Bytes& body, Weather& w, std::string& error);
 
+// The place's UTC offset (minutes) from a forecast reply (timezone=auto).
+bool ParseOffset(const Bytes& body, int& minutes);
+
 // A few lines for the assistant's instructions.
 std::string Summary(const Weather& w);
 

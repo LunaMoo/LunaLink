@@ -22,6 +22,7 @@ jclass g_hc = nullptr;
 jclass g_storage = nullptr;
 jclass g_speech = nullptr;
 jclass g_where = nullptr;
+jclass g_finder = nullptr;
 std::atomic<bool> g_connected{false};
 std::atomic<bool> g_ready{false};  // Init done: callbacks may run
 std::atomic<int> g_mtu{23};
@@ -105,6 +106,7 @@ void Init(const Callbacks& cb) {
     g_storage = find("org/lunamoo/lunalink/Storage");
     g_speech = find("org/lunamoo/lunalink/Speech");
     g_where = find("org/lunamoo/lunalink/Where");
+    g_finder = find("org/lunamoo/lunalink/Finder");
     g_ready = true;
 }
 
@@ -203,6 +205,15 @@ bool CurrentLocation(double& lat, double& lon, std::string& place) {
     place = r.substr(b + 1);
     return true;
 }
+
+void RingPhone(bool on) {
+    JNIEnv* env = Env();
+    if (!env || !g_finder) return;
+    jmethodID m = env->GetStaticMethodID(g_finder, "ring", "(Z)V");
+    if (m) env->CallStaticVoidMethod(g_finder, m, static_cast<jboolean>(on));
+    if (env->ExceptionCheck()) env->ExceptionClear();
+}
+bool PhoneRinging() { return StaticBool(g_finder, "ringing"); }
 
 void HoldMedia(bool on) {
     JNIEnv* env = Env();

@@ -17,6 +17,7 @@
 #include "health.h"
 #include "weather.h"
 #include "monitor.h"
+#include "extras.h"
 #include "music.h"
 #include "msbc.h"
 #include "iwf.h"
@@ -680,6 +681,36 @@ static void TestMonitor() {
     CHECK(!monitor::Accepted(FromHex("03 45 55"), FromHex("03 45 01 00 00")));
 }
 
+static void TestExtras() {
+    CHECK(extras::FindWatch(true) == FromHex("06 04 00 00 00 00"));
+    CHECK(extras::FindPhone(FromHex("07 02 00 0F 00")) == std::optional<bool>(true));
+    CHECK(extras::FindPhone(FromHex("07 02 01 0F 00")) == std::optional<bool>(false));
+    auto sw = extras::ParseActivitySwitches(FromHex("02 EA 00 AA 55 55 AA AA AA AA 55 55 00 00"));
+    CHECK(sw && !(*sw)[0] && (*sw)[1]);
+    (*sw)[1] = false;
+    CHECK(extras::SetActivitySwitches(*sw) == FromHex("03 49 AA AA 55 AA AA AA AA 55 55"));
+
+    // realme Link's world clock with four cities (ids are realme's own; LunaLink numbers them)
+    std::vector<extras::City> cities = {{"Warszawa", 60, 7, 39, 15, 23, 52.23, 21.01},
+                                        {"Nowy Jork", -300, 7, 13, 16, 29, 40.71, -74.01},
+                                        {"Tokio", 540, 6, 43, 16, 29, 35.69, 139.69},
+                                        {"Hanoi", 420, 6, 25, 17, 17, 21.03, 105.85}};
+    Bytes want = FromHex("00 04 3a 3c 00 00 00 08 57 61 72 73 7a 61 77 61 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 07 27 0f 17 01 35 08 01 67 14 00 00 00 00 00 00 c5 d4 fe ff ff 09 4e 6f 77 79 20 4a 6f 72 6b 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 07 0d 10 1d 02 e9 1c 01 e7 0f 00 00 00 00 00 00 27 1c 02 00 00 05 54 6f 6b 69 6f 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 06 2b 10 1d 01 8d 36 01 f0 0d 00 00 00 00 00 00 70 a4 01 00 00 05 48 61 6e 6f 69 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 06 19 11 11 01 57 29 01 37 08 00 00 00 00 00 00");
+    Bytes got = extras::WorldClock(cities);
+    CHECK(got.size() == want.size());
+    // all but the id bytes (realme: 3A, C5, 27, 70) and the coordinates realme rounds differently
+    for (size_t i = 0; i < 4; ++i) {
+        size_t e = 2 + i * 82;
+        CHECK(std::equal(got.begin() + e + 1, got.begin() + e + 70, want.begin() + e + 1));
+    }
+
+    // the sports list: read back, then written in realme Link's form
+    auto sports = extras::ParseSports(FromHex("00 00 01 03 14 14 6e 30 03 31 03 bd 03 34 03 35 03 04 03 33 03 36 03 37 03 38 03 39 03 12 03 66 03 65 03 3a 03 68 03 08 03 6e 03 0d 03 0e 03 32 03 67 03 19 03 27 03 20 03 25 03 72 03 70 03 73 03 74 03 0f 03 76 03 7d 03 7e 03 7f 03 80 03 81 03 82 03 be 03 21 03 bf 03 06 03 b5 03 c8 03 c9 03 13 03 9b 03 9c 03 9d 03 9e 03 9f 03 c4 03 d0 03 a0 03 e0 03 c3 03 aa 03 ab 03 ac 03 ad 03 af 03 b0 03 ae 03 b3 03 98 03 99 03 9a 03 23 03 75 03 77 03 79 03 7a 03 7b 03 7c 03 83 03 4b 03 18 03 14 03 16 03 15 03 84 03 07 03 85 03 86 03 87 03 88 03 89 03 8a 03 1a 03 8b 03 8c 03 17 03 ff 03 e4 03 a1 03 a2 03 1b 03 a3 03 a5 03 a6 03 a4 03 a7 03 a8 03 b4 03 b6 03 b7 03 b8 03 c5 03 c0 03 c7 03"));
+    CHECK(sports && sports->maxShown == 20 && sports->shown.size() == 20 && sports->shown[0] == 0x30);
+    CHECK(sports->shown.size() + sports->hidden.size() == 0x6E);
+    CHECK(std::string(extras::SportName(0x30)) == "Outdoor running");
+}
+
 int main(int argc, char** argv) {
     if (argc == 3 && std::strcmp(argv[1], "--face") == 0) {  // pack a face folder and print what came out
         FileTree tree;
@@ -709,6 +740,7 @@ int main(int argc, char** argv) {
         {"TestPreview", TestPreview},
         {"TestWeather", TestWeather},
         {"TestMonitor", TestMonitor},
+        {"TestExtras", TestExtras},
     };
     for (auto& t : tests) {
         std::printf("%s\n", t.first);

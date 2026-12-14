@@ -45,6 +45,8 @@ bool LocationSupported() { return false; }
 bool LocationGranted() { return false; }
 void AskLocation() {}
 bool CurrentLocation(double&, double&, std::string&) { return false; }
+void RingPhone(bool) {}
+bool PhoneRinging() { return false; }
 std::string DataFolder() { return ""; }
 void PickDataFolder() {}
 void SyncDataFolder() {}

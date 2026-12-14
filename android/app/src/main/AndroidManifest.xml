@@ -13,6 +13,8 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- the assistant talks to Gemini / OpenAI / Claude -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- "find my phone" from the watch -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- weather for where the phone is (city level), only when chosen on the Watch tab -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- the assistant's spoken answers go to the watch's speaker over the Bluetooth call link -->

@@ -85,6 +85,10 @@ bool LocationGranted();
 void AskLocation();
 bool CurrentLocation(double& lat, double& lon, std::string& place);
 
+// "Find my phone": ring loudly (even on silent) and vibrate, until stopped (at most a minute).
+void RingPhone(bool on);
+bool PhoneRinging();
+
 // Blocking HTTPS for the assistant, from any thread but the UI's.
 assistant::HttpResponse Http(const assistant::HttpRequest& r);
 

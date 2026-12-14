@@ -18,9 +18,13 @@
 
 #include <nlohmann/json.hpp>
 
+#include <thread>
+
 #include "companion.h"
 #include "health.h"
 #include "monitor.h"
+#include "extras.h"
+#include "weather.h"
 #include "i18n.h"
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -96,6 +100,14 @@ struct State {
         bool spo2 = true, spo2Alert = false, stress = true, noise = true;
         int spo2Low = 85;
     } mon;
+    // world clock (sent on every connection and when changed)
+    std::vector<extras::City> cities;
+    std::string cityNote;                 // result of adding a city (other thread)
+    std::atomic<bool> addingCity{false};
+    bool citiesChanged = false;
+    // the watch's sports list and auto-detection, as read from the watch (worker thread fills them)
+    std::optional<extras::Sports> sports;
+    std::optional<extras::ActivitySwitches> autoDetect;
     std::string aiQuestion;
     bool mediaAccess = false, mediaSupported = false;
     double mediaAccessChecked = -10;
@@ -126,6 +138,10 @@ void LoadSettings() {
     g.lastName = j.value("watchName", "");
     g.weatherCity = j.value("weatherCity", "");
     g.weatherHere = j.value("weatherHere", false);
+    g.cities.clear();
+    for (auto& c : j.value("worldClock", nlohmann::json::array()))
+        g.cities.push_back({c.value("name", ""), c.value("offset", 0), c.value("riseH", 7), c.value("riseM", 0),
+                            c.value("setH", 16), c.value("setM", 0), c.value("lat", 0.0), c.value("lon", 0.0)});
     if (auto m = j.value("monitor", nlohmann::json()); m.is_object()) {
         g.mon.managed = m.value("managed", false);
         g.mon.hr.monitoring = m.value("hr", true);
@@ -160,6 +176,11 @@ void SaveSettingsFile() {
                                      {"hrHigh", g.mon.hr.high}, {"hrLow", g.mon.hr.low}, {"spo2", g.mon.spo2},
                                      {"spo2Alert", g.mon.spo2Alert}, {"spo2Low", g.mon.spo2Low},
                                      {"stress", g.mon.stress}, {"noise", g.mon.noise}}}};
+    nlohmann::json wc = nlohmann::json::array();
+    for (auto& c : g.cities)
+        wc.push_back({{"name", c.name}, {"offset", c.offsetMinutes}, {"riseH", c.sunriseH}, {"riseM", c.sunriseM},
+                      {"setH", c.sunsetH}, {"setM", c.sunsetM}, {"lat", c.lat}, {"lon", c.lon}});
+    j["worldClock"] = wc;
     std::ofstream(SettingsPath()) << j.dump(2);
 }
 
@@ -263,6 +284,13 @@ void PostSync() {
             Log(std::string("time: ") + e.what());
         }
         if (g.mon.managed) ApplyMonitor(s, g.mon);
+        if (!g.cities.empty()) {
+            try {
+                s.Request(extras::kCmdWorldClock, extras::WorldClock(g.cities));
+            } catch (const std::exception& e) {
+                Log(std::string("world clock: ") + e.what());
+            }
+        }
         s.ListFaces();
         auto days = std::make_shared<std::vector<std::string>>();
         s.SyncHealth([days](const health::Reply& r) {
@@ -407,6 +435,185 @@ void DrawWeather() {
     }
 }
 
+// ---------------------------------------------------------------- find, world clock, sports
+void SendWorldClock() {
+    auto cities = g.cities;
+    g.session->Post(T("World clock"), [cities](WatchSession& s) {
+        s.Request(extras::kCmdWorldClock, extras::WorldClock(cities));
+        Log("world clock sent: " + std::to_string(cities.size()) + " cities");
+    });
+}
+
+void AddCity(const std::string& name) {
+    if (name.empty() || g.addingCity) return;
+    g.addingCity = true;
+    std::thread([name] {
+        std::string note;
+        double lat, lon;
+        std::string place;
+        auto r = platform::Http(weather::GeocodeRequest(name, platform::Language()));
+        if (r.status != 200 || !weather::ParseGeocode(r.body, lat, lon, place)) {
+            note = r.status == 200 ? T("City not found.") : T("No connection to the weather service.");
+        } else {
+            auto f = platform::Http(weather::ForecastRequest(lat, lon));
+            weather::Weather w;
+            std::string err;
+            int offset = 0;
+            if (f.status != 200 || !weather::ParseForecast(f.body, w, err) || !weather::ParseOffset(f.body, offset)) {
+                note = T("No connection to the weather service.");
+            } else {
+                extras::City c{place, offset, w.sunriseH, w.sunriseM, w.sunsetH, w.sunsetM, lat, lon};
+                std::lock_guard<std::mutex> l(g.m);
+                g.cities.push_back(c);
+                g.citiesChanged = true;
+            }
+        }
+        std::lock_guard<std::mutex> l(g.m);
+        g.cityNote = note;
+        g.addingCity = false;
+    }).detach();
+}
+
+void ReadSportsAndSwitches() {
+    g.session->Post(T("Reading the sports list"), [](WatchSession& s) {
+        auto f = s.Request(extras::kCmdSports, extras::ReadSports());
+        auto sp = extras::ParseSports(f.payload);
+        auto sw = extras::ParseActivitySwitches(s.RequestV2(extras::ReadActivitySwitches()));
+        std::lock_guard<std::mutex> l(g.m);
+        g.sports = sp;
+        g.autoDetect = sw;
+        if (!sp) Log("sports list: unexpected reply " + Hex(f.payload, 8));
+    });
+}
+
+std::string SportLabel(int t) {
+    const char* n = extras::SportName(t);
+    char b[16];
+    std::snprintf(b, sizeof b, "#%d", t);
+    return n ? T(n) : b;
+}
+
+void DrawExtras(bool connected) {
+    // find
+    ImGui::SeparatorText(T("Find"));
+    ImGui::BeginDisabled(!connected);
+    if (WideButton(T("Find the watch"))) {
+        g.session->Send(extras::FindWatch(true));
+        Log("find the watch: sent");
+    }
+    ImGui::EndDisabled();
+    ImGui::TextDisabled("%s", T("Looking for the phone from the watch makes it ring loudly, even when silenced."));
+
+    // world clock
+    ImGui::SeparatorText(T("World clock"));
+    int remove = -1;
+    for (size_t i = 0; i < g.cities.size(); ++i) {
+        auto& c = g.cities[i];
+        ImGui::PushID(int(i));
+        ImGui::Text("%s  (UTC%+d:%02d)", c.name.c_str(), c.offsetMinutes / 60, std::abs(c.offsetMinutes) % 60);
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x - Em() * 3);
+        if (ImGui::SmallButton(T("Remove"))) remove = int(i);
+        ImGui::PopID();
+    }
+    bool changed = false;
+    if (remove >= 0) {
+        g.cities.erase(g.cities.begin() + remove);
+        changed = true;
+    }
+    {
+        std::lock_guard<std::mutex> l(g.m);
+        if (g.citiesChanged) {
+            g.citiesChanged = false;
+            changed = true;
+        }
+    }
+    if (changed) {
+        SaveSettings();
+        if (connected) SendWorldClock();
+    }
+    static std::string newCity;
+    bool typed = TextField("##newcity", T("Add a city"), newCity);
+    if (g.addingCity) ImGui::TextDisabled("%s", T("Looking up..."));
+    else if (WideButton(T("Add a city")) || (typed && platform::Mobile() && !newCity.empty())) {
+        AddCity(newCity);
+        newCity.clear();
+    }
+    {
+        std::lock_guard<std::mutex> l(g.m);
+        if (!g.cityNote.empty()) ImGui::TextDisabled("%s", g.cityNote.c_str());
+    }
+
+    // sports list and auto-detection
+    ImGui::SeparatorText(T("Workouts"));
+    ImGui::BeginDisabled(!connected);
+    if (WideButton(T("Read from the watch"))) ReadSportsAndSwitches();
+    ImGui::EndDisabled();
+    std::optional<extras::Sports> sp;
+    std::optional<extras::ActivitySwitches> sw;
+    {
+        std::lock_guard<std::mutex> l(g.m);
+        sp = g.sports;
+        sw = g.autoDetect;
+    }
+    if (sw) {
+        ImGui::TextUnformatted(T("Detect automatically:"));
+        bool any = false;
+        for (int i = 0; i < extras::kActivitySwitches; ++i) any |= ImGui::Checkbox(T(extras::kActivityNames[i]), &(*sw)[i]);
+        if (any) {
+            {
+                std::lock_guard<std::mutex> l(g.m);
+                g.autoDetect = sw;
+            }
+            Bytes cmd = extras::SetActivitySwitches(*sw);
+            g.session->Post(T("Workouts"), [cmd](WatchSession& s) { s.RequestV2(cmd); });
+        }
+    }
+    if (sp) {
+        ImGui::Text(T("On the watch (%d of at most %d):"), int(sp->shown.size()), sp->maxShown);
+        bool edit = false;
+        int up = -1, down = -1, hide = -1, show = -1;
+        for (size_t i = 0; i < sp->shown.size(); ++i) {
+            ImGui::PushID(int(i));
+            if (ImGui::ArrowButton("##up", ImGuiDir_Up)) up = int(i);
+            ImGui::SameLine();
+            if (ImGui::ArrowButton("##down", ImGuiDir_Down)) down = int(i);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("x")) hide = int(i);
+            ImGui::SameLine();
+            ImGui::TextUnformatted(SportLabel(sp->shown[i]).c_str());
+            ImGui::PopID();
+        }
+        if (ImGui::TreeNode(T("More workouts"))) {
+            for (size_t i = 0; i < sp->hidden.size(); ++i) {
+                ImGui::PushID(int(1000 + i));
+                ImGui::BeginDisabled(int(sp->shown.size()) >= sp->maxShown);
+                if (ImGui::SmallButton("+")) show = int(i);
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                ImGui::TextUnformatted(SportLabel(sp->hidden[i]).c_str());
+                ImGui::PopID();
+            }
+            ImGui::TreePop();
+        }
+        auto& v = sp->shown;
+        if (up > 0) std::swap(v[up], v[up - 1]), edit = true;
+        if (down >= 0 && down + 1 < int(v.size())) std::swap(v[down], v[down + 1]), edit = true;
+        if (hide >= 0 && v.size() > 1) sp->hidden.insert(sp->hidden.begin(), v[hide]), v.erase(v.begin() + hide), edit = true;
+        if (show >= 0) v.push_back(sp->hidden[show]), sp->hidden.erase(sp->hidden.begin() + show), edit = true;
+        if (edit) {
+            {
+                std::lock_guard<std::mutex> l(g.m);
+                g.sports = sp;
+            }
+            Bytes p = extras::WriteSports(*sp);
+            g.session->Post(T("Workouts"), [p](WatchSession& s) {
+                s.Request(extras::kCmdSports, p);
+                Log("sports list saved on the watch");
+            });
+        }
+    }
+}
+
 void DrawWatch() {
     if (!platform::HasBluetooth()) {
         ImGui::TextWrapped("%s", T("Bluetooth on this system comes in a later version. You can still pack faces on the Faces tab."));
@@ -453,6 +660,7 @@ void DrawWatch() {
                 ImGui::TextDisabled("%s", T("Nothing plays right now."));
         }
         DrawWeather();
+        DrawExtras(true);
         ImGui::SeparatorText(T("Data folder"));
         double now = ImGui::GetTime();
         if (now - g.dataFolderChecked > 2) {
@@ -1223,6 +1431,11 @@ void AppFrame() {
     ImGui::SetNextWindowSize(vp->WorkSize);
     ImGui::Begin("##main", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
     DrawStatus();
+    if (platform::PhoneRinging()) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.75f, 0.2f, 0.2f, 1));
+        if (WideButton(T("The watch is looking for the phone: stop"))) platform::RingPhone(false);
+        ImGui::PopStyleColor();
+    }
     ImGui::Separator();
     if (ImGui::BeginTabBar("##tabs")) {
         auto tab = [](const char* name, Tab t) {

@@ -206,6 +206,13 @@ bool ParseForecast(const Bytes& body, Weather& w, std::string& error) {
     return true;
 }
 
+bool ParseOffset(const Bytes& body, int& minutes) {
+    json j = json::parse(body.begin(), body.end(), nullptr, false);
+    if (!j.is_object() || !j.contains("utc_offset_seconds") || !j["utc_offset_seconds"].is_number()) return false;
+    minutes = j["utc_offset_seconds"].get<int>() / 60;
+    return true;
+}
+
 std::string Summary(const Weather& w) {
     static const char* names[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
     char b[200];
