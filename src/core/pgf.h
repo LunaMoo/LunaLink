@@ -2,9 +2,10 @@
 // the watch (HCI snoop 2026-12-14). Not the wavelet PGF format.
 //
 //   0   "PGF" 0, 16 x 0, 01 00 00 00, 1C 00 00 00 (offset of the picture header)
-//   28  width u16 | height u16 | 00 01 | 06 (8-bit palette) | compressed 0/1 | colours u16 | colours x 4 u16 |
-//       01 00 | (compressed only) size of what follows u32
-//   then width x height palette indices and the palette as R G B A, in one LZ4 block when compressed
+//   28  width u16 | height u16 | row stride u16 (width rounded up to 16) | 06 (8-bit palette) |
+//       compressed 0/1 | colours u16 | unpacked size u32 | (compressed only) packed size u32
+//   then stride x height palette indices and the palette as R G B A, in one LZ4 block when compressed.
+// Mini apps use the same pictures for their images (.png names inside the app).
 //   (satellite photos are sent uncompressed when LZ4 would not make them smaller)
 #pragma once
 #include <cstdint>

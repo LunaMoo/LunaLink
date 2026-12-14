@@ -21,6 +21,7 @@
 #include "glyphix.h"
 #include "pgf.h"
 #include "maps.h"
+#include "miniapp.h"
 #include "music.h"
 #include "msbc.h"
 #include "iwf.h"
@@ -833,6 +834,32 @@ static void TestApps() {
     CHECK(Bytes(start.begin(), start.begin() + 9) == want);
 }
 
+static void TestMiniApp() {
+    CHECK(miniapp::Fnv1a("app.js") == 0xB4F94375);      // as in the store's packages
+    CHECK(miniapp::Fnv1a("i18n/zh-CN") == 0x39B9544E);
+    std::string m = "{}";
+    CHECK(miniapp::Crc16(Bytes{'1', '2', '3', '4', '5', '6', '7', '8', '9'}) == 0x4B37);
+    // a made-up app
+    miniapp::Texts texts = {{"title", "Cześć"}, {"app_name", "Demo"}};
+    Bytes i18n = miniapp::WriteI18n(texts);
+    CHECK(i18n[0] == 2 && i18n[2] == 8 && i18n[4] == 'a');  // sorted: app_name first
+    auto back = miniapp::ReadI18n(i18n);
+    CHECK(back.size() == 2 && back[1].second == "Cześć");
+    Bytes bundle = miniapp::PackBundle({{"app.js", {1, 2, 3}}, {"i18n/default", i18n}, {"manifest.json", {9}}});
+    CHECK(bundle[0] == 'C' && bundle[4] == 3);
+    auto inner = miniapp::UnpackBundle(bundle);
+    CHECK(inner.size() == 3 && inner[0].name == "manifest.json" && inner[1].name == "i18n/default" && inner[2].name == "app.js" && inner[2].data == Bytes({1, 2, 3}));
+    Bytes app = miniapp::Pack("com.example.demo", {{"bundle.pkg", bundle}, {"icon.bin", {7, 7}}, {"manifest.json", Bytes(m.begin(), m.end())}});
+    CHECK(extras::AppPackageName(app) == "com.example.demo");
+    CHECK(app[16] == 88);  // name table: 3 names with their 0s
+    Bytes body(app.begin() + 32, app.end());
+    CHECK((app[10] | app[11] << 8) == miniapp::Crc16(body));
+    std::string pkg;
+    auto files = miniapp::Unpack(app, pkg);
+    CHECK(pkg == "com.example.demo" && files.size() == 3 && files[0].data == bundle && files[1].data == Bytes({7, 7}));
+    CHECK(miniapp::Pack(pkg, files) == app);
+}
+
 static void TestMaps() {
     // ffi calls as realme Link sends them (tile 1/0/0, made up)
     std::string path = "/data/files/com.xfaith.map/tiles/google_map/1/0/0/normal.png";
@@ -883,6 +910,14 @@ static void TestMaps() {
     int bw = 0, bh = 0;
     CHECK(pgf::Decode(f, back, bw, bh) && bw == 256 && back.size() == noise.size());
     CHECK(f[35] == 0 && f.size() == 42 + 65536 + 256 * 4);
+
+    // widths that are not a multiple of 16 are stored with padded rows (as the apps' images)
+    std::vector<uint8_t> small(108 * 20 * 4);
+    for (size_t i = 0; i < small.size(); i += 4) small[i] = uint8_t(i / 4 % 108), small[i + 3] = 255;
+    Bytes s = pgf::Encode(small.data(), 108, 20);
+    CHECK(s[28] == 108 && s[32] == 112);
+    std::vector<uint8_t> sb;
+    CHECK(pgf::Decode(s, sb, bw, bh) && bw == 108 && bh == 20 && sb == small);
 }
 
 int main(int argc, char** argv) {
@@ -920,6 +955,7 @@ int main(int argc, char** argv) {
         {"TestPgf", TestPgf},
         {"TestMaps", TestMaps},
         {"TestApps", TestApps},
+        {"TestMiniApp", TestMiniApp},
     };
     for (auto& t : tests) {
         std::printf("%s\n", t.first);

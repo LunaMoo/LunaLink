@@ -162,3 +162,38 @@ the D1 08 step: `D1 01 FF size u32 00 name`, `D1 05 1E`, data, then `D1 03 sum u
 0-padded to 128 bytes. The package starts `D9 C8 B2 A1`, followed by a file table whose paths are
 `/<package>/manifest.json`, `/<package>/bundle.pkg`, `/<package>/icon.bin` and so on. Removing one:
 0x62 `02 02 len+1 01 00 00 00 package 0`.
+
+## Mini app packages (.app)
+
+Reversed from the realme store's 2048 and TickTick packages; LunaLink's `miniapp` code repacks both byte for
+byte.
+
+- **.app**: `D9 C8 B2 A1`, header size `20 00`, `0C 00`, file count u16, CRC-16/MODBUS of everything after the
+  32-byte header u16, size after the header u32, name table size u32, 12 × 0. Then the name table
+  (`/<package>/<file>` 0 …), then 16 bytes per file: name offset, size, CRC-16/MODBUS, data offset (u32 each; data
+  offsets count from 16 bytes into this table), then the data. Files: `manifest.json` (text, as below),
+  `icon.bin` (a RAW picture, 108 × 108, the face picture format), `bundle.pkg`.
+- **bundle.pkg**: `"CR" 0 0`, file count u32, 24 × 0, then 16 bytes per file sorted by FNV-1a of the name: hash,
+  offset, size, name length; then the names, then the data.
+- **i18n/<locale>** (`default`, `zh-CN`, `en-US` …): count u16, then per entry sorted by key: key length u16,
+  key, text length u16, text.
+- **images** (`.png` names): the PGF pictures described under "Map app", with the row stride at offset 32.
+- **.js**: QuickJS 2021-03-27 module bytecode built without BigNum and Atomics (version byte 1, first atom
+  0xCF), after an 8-byte header `F2 DA 50 01` plus a 4-byte hash of unknown origin.
+- **.uo**: compiled templates (`42 B7 01 00` …): styles, then an element tree with tag names, attributes and
+  `{{ }}` expressions kept as JavaScript text (`$t("game_over")`, `this.onSwipe`). Not decoded yet.
+- **manifest.json inside the bundle** (binary): `AE B5 68 01`, u32 0, productID u16, vendorID u16,
+  versionCode u32, then u16-length strings package, name, versionName, icon, then u16-length sections (app
+  names per locale, router entry and pages, permissions). Partly decoded.
+
+Outer manifest.json:
+
+```json
+{
+  "metadata": { "manifestVersion": 1, "productID": 0, "vendorID": 0 },
+  "package": "com.example.app",
+  "type": "app",
+  "versionCode": 1,
+  "versionName": "1.0.0"
+}
+```

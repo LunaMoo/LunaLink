@@ -21,6 +21,7 @@ uint32_t Key(const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) <<
 
 Bytes Encode(const uint8_t* rgba, int w, int h) {
     size_t n = size_t(w) * size_t(h);
+    int stride = (w + 15) & ~15;
     // palette: exact colours when they fit, else the 256 most used of a 5-bit-per-channel histogram
     std::unordered_map<uint32_t, uint32_t> count;
     for (size_t i = 0; i < n; ++i) ++count[Key(rgba + 4 * i)];
@@ -48,7 +49,8 @@ Bytes Encode(const uint8_t* rgba, int w, int h) {
     }
     std::unordered_map<uint32_t, uint8_t> index;
     for (size_t i = 0; i < pal.size(); ++i) index[pal[i]] = uint8_t(i);
-    Bytes data(n + pal.size() * 4);
+    size_t rows = size_t(stride) * size_t(h);
+    Bytes data(rows + pal.size() * 4, 0);
     for (size_t i = 0; i < n; ++i) {
         uint32_t k = Key(rgba + 4 * i);
         auto it = index.find(k);
@@ -65,10 +67,10 @@ Bytes Encode(const uint8_t* rgba, int w, int h) {
             }
             it = index.emplace(k, uint8_t(best)).first;
         }
-        data[i] = it->second;
+        data[(i / size_t(w)) * size_t(stride) + i % size_t(w)] = it->second;
     }
     for (size_t j = 0; j < pal.size(); ++j)
-        for (int c = 0; c < 4; ++c) data[n + 4 * j + c] = uint8_t(pal[j] >> (24 - 8 * c));
+        for (int c = 0; c < 4; ++c) data[rows + 4 * j + c] = uint8_t(pal[j] >> (24 - 8 * c));
     Bytes lz = Lz4Compress(data);
     bool packed = lz.size() < data.size();
     Bytes b = {'P', 'G', 'F', 0};
@@ -77,13 +79,11 @@ Bytes Encode(const uint8_t* rgba, int w, int h) {
     U32(b, 0x1C);
     U16(b, unsigned(w));
     U16(b, unsigned(h));
-    b.push_back(0x00);
-    b.push_back(0x01);
+    U16(b, unsigned(stride));
     b.push_back(0x06);
     b.push_back(packed ? 0x01 : 0x00);
     U16(b, unsigned(pal.size()));
-    U16(b, unsigned(pal.size() * 4));
-    U16(b, 1);
+    U32(b, uint32_t(data.size()));
     if (packed) {
         U32(b, uint32_t(lz.size()));
         Append(b, lz);
@@ -106,8 +106,10 @@ bool Decode(const Bytes& d, std::vector<uint8_t>& rgba, int& w, int& h) {
     if (d.size() < 42 || d[0] != 'P' || d[1] != 'G' || d[2] != 'F' || d[34] != 0x06) return false;
     w = d[28] | d[29] << 8;
     h = d[30] | d[31] << 8;
+    size_t stride = d[32] | d[33] << 8;
+    if (stride < size_t(w)) stride = size_t(w);
     size_t colours = d[36] | d[37] << 8;
-    size_t n = size_t(w) * size_t(h);
+    size_t n = stride * size_t(h);
     Bytes data;
     if (d[35]) {
         if (d.size() < 46) return false;
@@ -120,11 +122,13 @@ bool Decode(const Bytes& d, std::vector<uint8_t>& rgba, int& w, int& h) {
         data.assign(d.begin() + 42, d.end());
     }
     if (data.size() < n + colours * 4) return false;
-    rgba.resize(n * 4);
-    for (size_t i = 0; i < n; ++i) {
-        size_t c = data[i] < colours ? data[i] : 0;
-        for (int k = 0; k < 4; ++k) rgba[4 * i + k] = data[n + 4 * c + k];
-    }
+    rgba.resize(size_t(w) * size_t(h) * 4);
+    for (size_t y = 0; y < size_t(h); ++y)
+        for (size_t x = 0; x < size_t(w); ++x) {
+            uint8_t v = data[y * stride + x];
+            size_t c = v < colours ? v : 0;
+            for (int k = 0; k < 4; ++k) rgba[4 * (y * size_t(w) + x) + k] = data[n + 4 * c + k];
+        }
     return true;
 }
 
