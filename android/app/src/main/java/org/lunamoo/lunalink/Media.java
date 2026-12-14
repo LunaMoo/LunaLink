@@ -122,8 +122,13 @@ final class Media {
             PlaybackState s = c.getPlaybackState();
             if (s != null) {
                 int st = s.getState();
-                state = st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING ? 1
-                      : st == PlaybackState.STATE_PAUSED ? 2 : 3;
+                // a player between tracks, or refusing a skip (Spotify Free going back), is still there:
+                // only "stopped" / "none" mean the music is gone
+                state = st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING
+                        || st == PlaybackState.STATE_CONNECTING || st == PlaybackState.STATE_SKIPPING_TO_NEXT
+                        || st == PlaybackState.STATE_SKIPPING_TO_PREVIOUS
+                        || st == PlaybackState.STATE_SKIPPING_TO_QUEUE_ITEM ? 1
+                      : st == PlaybackState.STATE_PAUSED || st == PlaybackState.STATE_ERROR ? 2 : 3;
                 long p = s.getPosition();
                 if (state == 1 && s.getLastPositionUpdateTime() > 0)
                     p += (long) ((SystemClock.elapsedRealtime() - s.getLastPositionUpdateTime()) * s.getPlaybackSpeed());
@@ -194,6 +199,15 @@ final class Media {
             MediaController c = controller;
             if (c != null) {
                 MediaController.TransportControls t = c.getTransportControls();
+                // like realme Link: a skip the player does not offer (Spotify Free cannot go back) is not sent;
+                // the player would refuse it and drop its session for a moment
+                PlaybackState ps = c.getPlaybackState();
+                long actions = ps == null ? 0 : ps.getActions();
+                long need = key == 4 ? PlaybackState.ACTION_SKIP_TO_PREVIOUS : key == 5 ? PlaybackState.ACTION_SKIP_TO_NEXT : 0;
+                if (need != 0 && actions != 0 && (actions & need) == 0) {
+                    Ble.nativeOnLog(key == 4 ? "the player does not allow going back" : "the player does not allow skipping");
+                    return;
+                }
                 switch (key) {
                     case 1: t.play(); break;
                     case 2: t.pause(); break;

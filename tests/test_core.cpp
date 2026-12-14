@@ -814,6 +814,14 @@ static void TestPgf() {
     CHECK(pgf::Decode(f, back, w, h) && w == 256 && h == 256 && back == img);
 }
 
+static void TestMonitorAccepted() {
+    CHECK(monitor::Accepted(monitor::Spo2(true, false, 90), {0x03, 0x44}));        // zeros cut
+    CHECK(monitor::Accepted(monitor::Spo2(true, false, 90), {0x03, 0x44, 0x00, 0x00}));
+    CHECK(monitor::Accepted(monitor::Noise(true), {0x03, 0xE5, 0x01}));            // as realme Link got
+    CHECK(!monitor::Accepted(monitor::Stress(true), {0x03, 0x45, 0x01}));
+    CHECK(!monitor::Accepted(monitor::Stress(true), {0x03, 0x44}));
+}
+
 static void TestMusicControl() {
     CHECK(music::Control(true) == Bytes({0x03, 0x2A, 0xAA, 0x55}));   // realme Link, 2026-12-13
     CHECK(music::Control(false) == Bytes({0x03, 0x2A, 0x55, 0x55}));
@@ -979,6 +987,7 @@ int main(int argc, char** argv) {
         {"TestMaps", TestMaps},
         {"TestApps", TestApps},
         {"TestMusicControl", TestMusicControl},
+        {"TestMonitorAccepted", TestMonitorAccepted},
         {"TestMiniApp", TestMiniApp},
     };
     for (auto& t : tests) {

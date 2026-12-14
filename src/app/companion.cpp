@@ -268,6 +268,7 @@ void Companion::Loop() {
             else if (auto* m = std::get_if<platform::Media>(&item)) SendMusic(*m);
             else {  // a fresh connection: the watch knows nothing yet
                 musicOn_ = false;
+                quietSince_ = {};
                 lastMusic_.clear();
                 platform::MediaRefresh();
                 // "the phone's camera is ready": only then does the watch's camera shutter press volume-up
@@ -308,6 +309,15 @@ void Companion::SendMusic(const platform::Media& m) {
     }
     if (!t_.Connected()) return;
     bool active = m.state == music::Playing || m.state == music::Paused;
+    // the watch closes its player when told the music stopped: wait 6 s, so a player that drops its session
+    // for a moment (a skip it refused, the next track loading) does not take the watch's music screen away
+    auto now = std::chrono::steady_clock::now();
+    if (active) {
+        quietSince_ = {};
+    } else if (musicOn_) {
+        if (quietSince_ == std::chrono::steady_clock::time_point{}) quietSince_ = now;
+        if (now - quietSince_ < std::chrono::seconds(6)) return;  // asked again by the 5 s refresh
+    }
     if (active && !musicOn_) {
         s_.Send(music::Switch(true));
         musicOn_ = true;

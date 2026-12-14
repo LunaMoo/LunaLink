@@ -28,7 +28,10 @@ Bytes Noise(bool on) {
 }
 
 bool Accepted(const Bytes& command, const Bytes& reply) {
-    return reply.size() >= 3 && command.size() >= 2 && reply[0] == command[0] && reply[1] == command[1] && reply[2] == 0;
+    if (reply.size() < 2 || command.size() < 2 || reply[0] != command[0] || reply[1] != command[1]) return false;
+    // the reply's trailing zeros may be cut; the noise setting is answered 01 (as to realme Link, 2026-12-13)
+    uint8_t status = reply.size() >= 3 ? reply[2] : 0;
+    return status == 0 || (command[1] == 0xE5 && status == 1);
 }
 
 }  // namespace ll::monitor

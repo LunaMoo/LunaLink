@@ -82,6 +82,7 @@ private:
     // event thread only
     ai::Voice voice_;
     bool musicOn_ = false;
+    std::chrono::steady_clock::time_point quietSince_{};  // when the music stopped (0: it plays)
     size_t partialAt_ = 0;
     std::chrono::steady_clock::time_point listenStart_{};  // samples of speech when live text was last asked for
     Bytes lastMusic_;
