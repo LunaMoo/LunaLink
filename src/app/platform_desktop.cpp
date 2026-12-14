@@ -48,6 +48,10 @@ bool CurrentLocation(double&, double&, std::string&) { return false; }
 void RingPhone(bool) {}
 void PickContact(int) {}
 void ForwardNotifications(bool) {}
+bool ReplyToNotification(const std::string&, const std::string&) { return false; }
+void GlyphixOpen(const std::string&) {}
+void GlyphixClose() {}
+bool GlyphixWrite(const Bytes&) { return false; }
 bool PhoneRinging() { return false; }
 std::string DataFolder() { return ""; }
 void PickDataFolder() {}

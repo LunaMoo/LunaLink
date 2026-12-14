@@ -21,6 +21,7 @@
 #include <thread>
 
 #include "companion.h"
+#include "watchapps.h"
 #include "health.h"
 #include "monitor.h"
 #include "extras.h"
@@ -73,6 +74,8 @@ struct State {
     nlohmann::json dayData;
 
     std::unique_ptr<Companion> companion;
+    std::unique_ptr<WatchApps> watchApps;
+    bool watchAppsOn = true;  // keep the watch system's own link (its mini apps)
     std::atomic<bool> healthConnect{false};  // write to Health Connect after every sync
     double hcChecked = -10;
     std::string dataFolder, dataFolderNote;
@@ -152,6 +155,7 @@ void LoadSettings() {
     g.weatherCity = j.value("weatherCity", "");
     g.weatherHere = j.value("weatherHere", false);
     g.forwardNotifications = j.value("forwardNotifications", false);
+    g.watchAppsOn = j.value("watchApps", true);
     g.cities.clear();
     for (auto& c : j.value("worldClock", nlohmann::json::array()))
         g.cities.push_back({c.value("name", ""), c.value("offset", 0), c.value("riseH", 7), c.value("riseM", 0),
@@ -201,7 +205,7 @@ void SaveSettings() {
 
 void SaveSettingsFile() {
     nlohmann::json j = {{"watch", g.lastAddress}, {"watchName", g.lastName}, {"assistant", g.aiEdit.ToJson()},
-                        {"healthConnect", g.healthConnect.load()}, {"weatherCity", g.weatherCity}, {"weatherHere", g.weatherHere}, {"forwardNotifications", g.forwardNotifications},
+                        {"healthConnect", g.healthConnect.load()}, {"weatherCity", g.weatherCity}, {"weatherHere", g.weatherHere}, {"forwardNotifications", g.forwardNotifications}, {"watchApps", g.watchAppsOn},
                         {"monitor", {{"managed", g.mon.managed}, {"hr", g.mon.hr.monitoring},
                                      {"hrHighAlert", g.mon.hr.highAlert}, {"hrLowAlert", g.mon.hr.lowAlert},
                                      {"hrHigh", g.mon.hr.high}, {"hrLow", g.mon.hr.low}, {"spo2", g.mon.spo2},
@@ -689,6 +693,13 @@ void DrawNotifications() {
         SaveSettings();
     }
     ImGui::TextDisabled("%s", T("Apps whose icon realme Link already sent (WhatsApp, Messenger, Gmail and others) show it; other apps show without one."));
+    if (ImGui::Checkbox(T("Link to the watch's apps (WhatsApp replies, network, location)"), &g.watchAppsOn)) {
+        SaveSettings();
+        if (g.watchAppsOn && !g.lastAddress.empty()) platform::GlyphixOpen(g.lastAddress);
+        if (!g.watchAppsOn) platform::GlyphixClose();
+    }
+    if (g.watchAppsOn)
+        ImGui::TextDisabled("%s", g.watchApps && g.watchApps->Up() ? T("Watch apps: connected") : T("Watch apps: connecting..."));
 }
 
 void DrawMore(bool connected) {
@@ -1503,6 +1514,7 @@ void DrawAssistant() {
         if (now != applied && !ImGui::IsAnyItemActive()) {
             applied = now;
             g.companion->SetAssistant(c);
+            if (g.watchApps) g.watchApps->SetAssistant(c);
             SaveSettings();
         }
     }
@@ -1512,6 +1524,7 @@ void DrawAssistant() {
     ImGui::BeginDisabled(thinking || g.aiQuestion.empty());
     if (ImGui::Button(T("Ask"), ImVec2(-1, 0))) {
         g.companion->SetAssistant(c);
+        if (g.watchApps) g.watchApps->SetAssistant(c);
         g.companion->AskText(g.aiQuestion);
         g.aiQuestion.clear();
     }
@@ -1591,9 +1604,16 @@ void AppInit() {
         std::lock_guard<std::mutex> l(g.m);
         g.restored = files;
     };
-    cb.onNotification = [](const std::string& pkg, const std::string& app, const std::string& title,
-                           const std::string& text) {
+    cb.onGlyphixData = [](const Bytes& d) {
+        if (g.watchApps) g.watchApps->OnData(d);
+    };
+    cb.onGlyphixState = [](bool up) {
+        if (g.watchApps) g.watchApps->OnState(up);
+    };
+    cb.onNotification = [](const std::string& key, const std::string& pkg, const std::string& app,
+                           const std::string& title, const std::string& text) {
         if (!g.forwardNotifications || !g.session || !platform::BleTransport().Connected()) return;
+        if (g.watchApps) g.watchApps->OnNotification(key, pkg, title, text);
         uint16_t id = extras::AppId(pkg);
         g.session->SendV3(extras::kCmdNotification, extras::Notification(id, g.notificationNumber++, app, title, text));
         Log("notification sent: " + app + (id ? "" : " (no icon on the watch)"));
@@ -1607,7 +1627,9 @@ void AppInit() {
     };
     g.session = std::make_unique<WatchSession>(platform::BleTransport(), [](const std::string& s) { Log(s); });
     g.companion = std::make_unique<Companion>(*g.session, platform::BleTransport(), [](const std::string& s) { Log(s); });
+    g.watchApps = std::make_unique<WatchApps>([](const std::string& s) { Log(s); });
     g.companion->SetAssistant(g.aiEdit);
+    if (g.watchApps) g.watchApps->SetAssistant(g.aiEdit);
     g.companion->SetWeatherCity(g.weatherCity, platform::Language());
     g.companion->SetWeatherHere(g.weatherHere && platform::LocationGranted());
     platform::ForwardNotifications(g.forwardNotifications);
@@ -1645,6 +1667,8 @@ bool AppBack() {
 
 void AppShutdown() {
     platform::StopScan();
+    platform::GlyphixClose();
+    g.watchApps.reset();
     g.companion.reset();
     g.session.reset();
 }
@@ -1662,6 +1686,7 @@ void AppFrame() {
                 if (g.restored > 0) {  // settings, faces and health days from an earlier install
                     LoadSettings();
                     g.companion->SetAssistant(g.aiEdit);
+                    if (g.watchApps) g.watchApps->SetAssistant(g.aiEdit);
                     g.libraryChanged = true;
                     g.healthVersion++;
                 }
@@ -1679,6 +1704,7 @@ void AppFrame() {
         if (fresh) {
             if (g.tab == Tab::Watch) g.switchTo = Tab::Health;
             g.companion->OnConnected();
+            if (g.watchAppsOn && !g.lastAddress.empty()) platform::GlyphixOpen(g.lastAddress);
             PostSync();
         }
         if (picked) InstallFile(picked->first, std::move(picked->second));

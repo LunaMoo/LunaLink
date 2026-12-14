@@ -117,7 +117,8 @@ static std::string CompatBase(Provider p) {
 }
 static const std::string& CompatKey(const Config& c, Provider p) { return p == Provider::Groq ? c.groqKey : c.openaiKey; }
 
-HttpRequest OpenAITranscription(const Config& c, const Bytes& wav, Provider p, const std::string& prompt) {
+HttpRequest OpenAITranscription(const Config& c, const Bytes& wav, Provider p, const std::string& prompt,
+                                const std::string& filename) {
     const std::string b = "----LunaLinkBoundary7d1f";
     std::string model = p == Provider::Groq ? c.groqSpeechModel : c.openaiSpeechModel;
     auto field = [&](const char* name, const std::string& v) {
@@ -126,8 +127,9 @@ HttpRequest OpenAITranscription(const Config& c, const Bytes& wav, Provider p, c
     std::string head = field("model", model);
     if (!c.speechLanguage.empty()) head += field("language", c.speechLanguage);
     if (!prompt.empty()) head += field("prompt", prompt.size() > 400 ? prompt.substr(prompt.size() - 400) : prompt);
-    head += "--" + b + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n" +
-            "Content-Type: audio/wav\r\n\r\n";
+    head += "--" + b + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + filename + "\"\r\n" +
+            "Content-Type: " + (filename.size() > 4 && filename.substr(filename.size() - 4) == ".mp3" ? "audio/mpeg" : "audio/wav") +
+            "\r\n\r\n";
     std::string tail = "\r\n--" + b + "--\r\n";
     HttpRequest r;
     r.url = CompatBase(p) + "/audio/transcriptions";
@@ -311,10 +313,10 @@ Result Assistant::Ask(const Config& c, const Bytes& wav, std::vector<Turn>& hist
 }
 
 std::string Assistant::Transcribe(const Config& c, const Bytes& wav, const Http& http, std::string& error,
-                                  const std::string& prompt) const {
+                                  const std::string& prompt, const std::string& filename) const {
     Provider speech = c.speech == Provider::Claude ? Provider::Gemini : c.speech;
     HttpResponse r = speech == Provider::Gemini ? http(GeminiRequest(c, &wav, {}, {}, SystemPrompt(c, ""), true))
-                                                : http(OpenAITranscription(c, wav, speech, prompt));
+                                                : http(OpenAITranscription(c, wav, speech, prompt, filename));
     return ForWatch(ReplyText(speech, r, error));
 }
 

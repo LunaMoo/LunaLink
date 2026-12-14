@@ -18,6 +18,7 @@
 #include "weather.h"
 #include "monitor.h"
 #include "extras.h"
+#include "glyphix.h"
 #include "music.h"
 #include "msbc.h"
 #include "iwf.h"
@@ -739,6 +740,55 @@ static void TestExtras2() {
     CHECK(extras::UninstallApp("com.xfaith.game-2048") == FromHex("02 02 15 01 00 00 00 63 6F 6D 2E 78 66 61 69 74 68 2E 67 61 6D 65 2D 32 30 34 38 00"));
 }
 
+static void TestGlyphix() {
+    // realme Link <-> Realme Watch S5, HCI snoop 2026-12-14 (frames without personal data)
+    Bytes ack = FromHex("FC 00 0F D4 00 01 01 00 94 40 EC CD 71 28 CF");
+    glyphix::Assembler a;
+    auto fs = a.Push(ack);
+    CHECK(fs.size() == 1 && fs[0].fromWatch && fs[0].id == 0x94 && fs[0].type == glyphix::Answer && fs[0].seq == 0xD4);
+    CHECK(glyphix::Encode(fs[0]) == ack);
+
+    Bytes q = FromHex("FC 00 5C D9 00 01 01 00 2B 14 65 78 65 63 5F 72 70 63 5F 6E 61 74 69 76 65 00 01 7B 55 05 61 70 70 49 64 "
+                      "53 55 0E 63 6F 6D 2E 78 66 61 69 74 68 2E 72 70 63 55 06 70 61 72 61 6D 73 53 55 19 7B 22 6D 6F 64 75 6C 65 "
+                      "22 3A 22 71 75 65 72 79 4E 65 74 77 6F 72 6B 22 7D 7D FF AF CF");
+    fs = a.Push(Bytes(q.begin(), q.begin() + 40));  // in two pieces
+    CHECK(fs.empty());
+    fs = a.Push(Bytes(q.begin() + 40, q.end()));
+    CHECK(fs.size() == 1 && fs[0].type == glyphix::Call);
+    std::string name;
+    Bytes args;
+    CHECK(glyphix::SplitCall(fs[0].body, name, args) && name == "exec_rpc_native");
+    auto j = glyphix::FromUbjson(args);
+    CHECK(j["appId"] == "com.xfaith.rpc" && j["params"] == "{\"module\":\"queryNetwork\"}");
+
+    // the phone's answer
+    std::string ans = "{\"code\":200,\"msg\":\"\",\"data\":\"{\\\"netStatus\\\":true}\"}";
+    glyphix::Frame r{0xB6, false, 0x2B, glyphix::Answer, Bytes(ans.begin(), ans.end())};
+    CHECK(glyphix::Encode(r) == FromHex("FC 00 40 B6 00 01 00 01 2B 40 7B 22 63 6F 64 65 22 3A 32 30 30 2C 22 6D 73 67 22 3A 22 22 "
+                                        "2C 22 64 61 74 61 22 3A 22 7B 5C 22 6E 65 74 53 74 61 74 75 73 5C 22 3A 74 72 75 65 7D 22 "
+                                        "7D 2F AB CF"));
+
+    // a message between apps, byte for byte
+    std::string m = "{\"code\":200,\"msg\":\"\",\"data\":\"{\\\"code\\\":200,\\\"data\\\":false}\"}";
+    Bytes body = glyphix::CallBody("exec_recv_message",
+                                   glyphix::AppMessage("aa", "local.control", "topic", "com.xfaith.map-server-task-1",
+                                                       Bytes(m.begin(), m.end()), 0x12229AC9));
+    glyphix::Frame mf{0xE7, false, 0xBF, glyphix::Message, body};
+    CHECK(glyphix::Encode(mf) == FromHex(
+        "FC 01 07 E7 00 01 00 01 BF 10 65 78 65 63 5F 72 65 63 76 5F 6D 65 73 73 61 67 65 00 01 7B 55 04 66 72 6F 6D 53 55 "
+        "02 61 61 55 02 74 6F 53 55 0D 6C 6F 63 61 6C 2E 63 6F 6E 74 72 6F 6C 55 04 62 6F 64 79 7B 55 03 74 61 67 53 55 05 "
+        "74 6F 70 69 63 55 07 63 6F 6E 74 65 6E 74 7B 55 03 61 70 70 53 55 1C 63 6F 6D 2E 78 66 61 69 74 68 2E 6D 61 70 2D "
+        "73 65 72 76 65 72 2D 74 61 73 6B 2D 31 55 08 63 6F 6D 70 72 65 73 73 46 55 03 6D 73 67 5B 24 55 23 55 3C 7B 22 63 "
+        "6F 64 65 22 3A 32 30 30 2C 22 6D 73 67 22 3A 22 22 2C 22 64 61 74 61 22 3A 22 7B 5C 22 63 6F 64 65 5C 22 3A 32 30 "
+        "30 2C 5C 22 64 61 74 61 5C 22 3A 66 61 6C 73 65 7D 22 7D 55 09 74 69 6D 65 73 74 61 6D 70 6C 12 22 9A C9 55 05 69 "
+        "6E 64 65 78 55 3C 55 05 74 6F 74 61 6C 55 3C 55 0A 6F 72 69 67 69 6E 5F 6C 65 6E 55 3C 7D 7D 7D 5B AE CF"));
+    auto back = glyphix::FromUbjson(Bytes(body.begin() + 19, body.end()));
+    CHECK(back["body"]["content"]["msg"].is_binary() && back["to"] == "local.control");
+    Bytes fr = glyphix::FetchResult(200, "application/json", "{}");
+    size_t hl = size_t(fr[0]) << 8 | fr[1];
+    CHECK(hl + 2 + 2 == fr.size() && fr[2] == '{' && fr[2 + hl - 1] == '}');
+}
+
 int main(int argc, char** argv) {
     if (argc == 3 && std::strcmp(argv[1], "--face") == 0) {  // pack a face folder and print what came out
         FileTree tree;
@@ -770,6 +820,7 @@ int main(int argc, char** argv) {
         {"TestMonitor", TestMonitor},
         {"TestExtras", TestExtras},
         {"TestExtras2", TestExtras2},
+        {"TestGlyphix", TestGlyphix},
     };
     for (auto& t : tests) {
         std::printf("%s\n", t.first);

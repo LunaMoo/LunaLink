@@ -25,6 +25,7 @@ set(APP_SOURCES
     src/app/main.cpp
     src/app/app.cpp
     src/app/companion.cpp
+    src/app/watchapps.cpp
     src/app/texture.cpp
     src/app/i18n.cpp
     src/app/platform_android.cpp

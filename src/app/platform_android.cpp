@@ -24,6 +24,7 @@ jclass g_speech = nullptr;
 jclass g_where = nullptr;
 jclass g_finder = nullptr;
 jclass g_notify = nullptr;
+jclass g_glyphix = nullptr;
 std::atomic<bool> g_connected{false};
 std::atomic<bool> g_ready{false};  // Init done: callbacks may run
 std::atomic<int> g_mtu{23};
@@ -109,6 +110,7 @@ void Init(const Callbacks& cb) {
     g_where = find("org/lunamoo/lunalink/Where");
     g_finder = find("org/lunamoo/lunalink/Finder");
     g_notify = find("org/lunamoo/lunalink/Notify");
+    g_glyphix = find("org/lunamoo/lunalink/GlyphixLink");
     g_ready = true;
 }
 
@@ -222,6 +224,50 @@ void ForwardNotifications(bool on) {
     jmethodID m = env->GetStaticMethodID(g_notify, "setForward", "(Z)V");
     if (m) env->CallStaticVoidMethod(g_notify, m, static_cast<jboolean>(on));
     if (env->ExceptionCheck()) env->ExceptionClear();
+}
+bool ReplyToNotification(const std::string& key, const std::string& text) {
+    JNIEnv* env = Env();
+    if (!env || !g_notify) return false;
+    jmethodID m = env->GetStaticMethodID(g_notify, "reply", "(Ljava/lang/String;Ljava/lang/String;)Z");
+    if (!m) {
+        env->ExceptionClear();
+        return false;
+    }
+    jstring k = env->NewStringUTF(key.c_str()), t = env->NewStringUTF(text.c_str());
+    bool ok = env->CallStaticBooleanMethod(g_notify, m, k, t);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        ok = false;
+    }
+    env->DeleteLocalRef(k);
+    env->DeleteLocalRef(t);
+    return ok;
+}
+void GlyphixOpen(const std::string& address) {
+    JNIEnv* env = Env();
+    if (!env) return;
+    jstring a = env->NewStringUTF(address.c_str());
+    CallVoid(g_glyphix, "open", "(Ljava/lang/String;)V", a);
+    env->DeleteLocalRef(a);
+}
+void GlyphixClose() { CallVoid(g_glyphix, "close", "()V"); }
+bool GlyphixWrite(const Bytes& data) {
+    JNIEnv* env = Env();
+    if (!env || !g_glyphix) return false;
+    jmethodID m = env->GetStaticMethodID(g_glyphix, "write", "([B)Z");
+    if (!m) {
+        env->ExceptionClear();
+        return false;
+    }
+    jbyteArray arr = env->NewByteArray(jsize(data.size()));
+    env->SetByteArrayRegion(arr, 0, jsize(data.size()), reinterpret_cast<const jbyte*>(data.data()));
+    bool ok = env->CallStaticBooleanMethod(g_glyphix, m, arr);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        ok = false;
+    }
+    env->DeleteLocalRef(arr);
+    return ok;
 }
 void PickContact(int id) { CallVoid(g_activity, "pickContact", "(I)V", jint(id)); }
 
@@ -352,10 +398,19 @@ JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_Ble_nativeOnLog(JNIEnv* env, jc
     if (g_cb.onLog) g_cb.onLog(Str(env, text));
 }
 
-JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_Notify_nativeOnNotification(JNIEnv* env, jclass, jstring pkg,
-                                                                             jstring app, jstring title, jstring text) {
-    using namespace ll::platform;
-    if (g_ready && g_cb.onNotification) g_cb.onNotification(Str(env, pkg), Str(env, app), Str(env, title), Str(env, text));
+JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_Notify_nativeOnNotification(JNIEnv* env, jclass, jstring key,
+                                                                             jstring pkg, jstring app, jstring title,
+                                                                             jstring text) {
+    if (g_ready && g_cb.onNotification)
+        g_cb.onNotification(Str(env, key), Str(env, pkg), Str(env, app), Str(env, title), Str(env, text));
+}
+
+JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_GlyphixLink_nativeOnData(JNIEnv* env, jclass, jbyteArray data) {
+    if (g_ready && g_cb.onGlyphixData) g_cb.onGlyphixData(Arr(env, data));
+}
+
+JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_GlyphixLink_nativeOnState(JNIEnv*, jclass, jboolean up) {
+    if (g_ready && g_cb.onGlyphixState) g_cb.onGlyphixState(up);
 }
 
 JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_Media_nativeOnMedia(JNIEnv* env, jclass, jint state, jint pos, jint dur,

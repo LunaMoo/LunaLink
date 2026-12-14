@@ -106,3 +106,21 @@ No notification itself was captured.
 | `06 04 00 00 00 00` | find watch (it rings) |
 | `03 26 AA/55` | find phone on/off; `03 2D AA/55` weather on/off; `03 2A` music on the watch |
 | `07 40` | watch → phone "data changed"; the phone answers by reading again |
+
+## Watch apps link (Glyphix; built: `src/core/glyphix.h`, `src/app/watchapps.cpp`)
+
+From an HCI snoop log (2026-12-14). Besides BLE, the phone opens Bluetooth Classic RFCOMM channels to the watch
+(same address): SPP channel 10 carries the same IDO protocol (framed A5 5A + length), and service
+`23121567-6c79-7068-6978-00805f9b34fb` (channel 11) the watch system's own link for its mini apps. Frame layout
+in `glyphix.h`. What the phone answers:
+
+- on link up: calls `_link_up2` {"version":2006008,"max_pkg":20000,"net_status":1}, `_dev_info`, `time_sync_svc`
+- `exec_recv_message` (app-to-app message, UBJSON): answer EC CD. WhatsApp: the phone sends each message to
+  `com.github.whatsappreply` as {"code":200,"msg":"{id,user,content}"} (id = the Android notification key); the
+  app answers with tag `gx.notification.reply`, {"app","replier","id","msg"}, repeated until acknowledged.
+- `exec_rpc_native`: modules `queryNetwork` ({"netStatus":true}) and `location` (longitude, latitude).
+- `mas_http_fetch` (url, method, payload, taskId, headers): the phone does the request and sends the result as a
+  message from `gx.fetch` to the task id, tag `fetch.topic`: header length u16 BE, JSON header, body. The reply app
+  sends voice as MP3 to Google Speech; LunaLink transcribes it itself and answers in Google's format.
+- Not built: `start_js_plugin` / `exec_plugin_route_v2` (map tiles through a JS server on the phone) and `ffi`
+  (the phone writing files on the watch).

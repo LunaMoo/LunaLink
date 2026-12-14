@@ -35,8 +35,11 @@ struct Callbacks {
     std::function<void(const Media&)> onMedia;                           // any thread
     std::function<void(int id, const std::string& text)> onText;
     // another app posted a notification (full build, with notification access, while forwarding is on)
-    std::function<void(const std::string& pkg, const std::string& app, const std::string& title,
-                       const std::string& text)> onNotification;        // a native text dialog closed with OK
+    std::function<void(const std::string& key, const std::string& pkg, const std::string& app,
+                       const std::string& title, const std::string& text)> onNotification;
+    // the watch system's own link (Glyphix, Bluetooth Classic): data and up / down
+    std::function<void(const Bytes& data)> onGlyphixData;
+    std::function<void(bool up)> onGlyphixState;        // a native text dialog closed with OK
     std::function<void(int files)> onRestored;                           // data came back from the data folder
 };
 
@@ -93,6 +96,12 @@ void RingPhone(bool on);
 // The system contact picker; Callbacks::onText(id, "name\nnumber"). Desktop: nothing.
 void PickContact(int id);
 void ForwardNotifications(bool on);
+// Answers a forwarded notification through its own reply action; false when it has none (anymore).
+bool ReplyToNotification(const std::string& key, const std::string& text);
+// Keeps a Bluetooth Classic link to the watch's Glyphix service (reconnecting), or drops it.
+void GlyphixOpen(const std::string& address);
+void GlyphixClose();
+bool GlyphixWrite(const Bytes& data);
 bool PhoneRinging();
 
 // Blocking HTTPS for the assistant, from any thread but the UI's.

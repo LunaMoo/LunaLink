@@ -54,7 +54,8 @@ public class MediaListener extends NotificationListenerService {
                 label = pm.getApplicationLabel(ai).toString();
             } catch (Throwable ignored) {
             }
-            Notify.nativeOnNotification(pkg, label, t, x);
+            Notify.remember(sbn.getKey(), n);
+            Notify.nativeOnNotification(sbn.getKey(), pkg, label, t, x);
         } catch (Throwable ignored) {
         }
     }
