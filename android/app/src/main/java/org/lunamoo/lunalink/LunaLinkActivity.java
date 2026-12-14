@@ -112,6 +112,25 @@ public class LunaLinkActivity extends SDLActivity {
     }
 
     /** Called from native code: the system "save as" screen; the bytes go to the place the user picks. */
+    private static final int REQ_CONTACT = 4107;
+    private static int contactId;
+
+    /** Called from native code: the system's contact picker (no contacts permission needed); the chosen
+     *  contact comes back through nativeOnText(id, "name\nnumber"). */
+    static void pickContact(int id) {
+        LunaLinkActivity a = instance;
+        if (a == null) return;
+        contactId = id;
+        a.runOnUiThread(() -> {
+            try {
+                a.startActivityForResult(new Intent(Intent.ACTION_PICK,
+                    android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI), REQ_CONTACT);
+            } catch (Throwable t) {
+                Ble.nativeOnLog("contacts: " + t);
+            }
+        });
+    }
+
     static void saveFile(String name, byte[] data) {
         LunaLinkActivity a = instance;
         if (a == null) return;
@@ -134,6 +153,18 @@ public class LunaLinkActivity extends SDLActivity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == Storage.REQ_FOLDER) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) Storage.onPicked(this, data.getData());
+            return;
+        }
+        if (requestCode == REQ_CONTACT) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+            String[] cols = {android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                             android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER};
+            try (android.database.Cursor c = getContentResolver().query(data.getData(), cols, null, null, null)) {
+                if (c != null && c.moveToFirst() && nativeReady)
+                    nativeOnText(contactId, c.getString(0) + "\n" + c.getString(1).replace(" ", "").replace("-", ""));
+            } catch (Throwable t) {
+                Ble.nativeOnLog("contacts: " + t);
+            }
             return;
         }
         if (requestCode == REQ_SAVE) {

@@ -105,6 +105,17 @@ struct State {
     std::string cityNote;                 // result of adding a city (other thread)
     std::atomic<bool> addingCity{false};
     bool citiesChanged = false;
+    std::vector<extras::Contact> contacts;
+    // realme Link's lists on the S5 until changed here; only sent once changed in LunaLink
+    std::vector<std::string> replies[2] = {
+        {"OK", "Nie teraz", "Tak", "\xC5\xBB" "aden problem", "Dzi\xC4\x99ki", "Przepraszam, nie mog\xC4\x99 teraz rozmawia\xC4\x87.",
+         "Trzymaj si\xC4\x99 ciep\xC5\x82o"},
+        {"Na spotkaniu. Odezw\xC4\x99 si\xC4\x99 p\xC3\xB3\xC5\xBAniej.", "W drodze. Zaraz b\xC4\x99" "d\xC4\x99.",
+         "Oddzwoni\xC4\x99 p\xC3\xB3\xC5\xBAniej."}};
+    bool repliesSet = false;
+    std::vector<extras::Reminder> reminders;
+    std::vector<extras::App> apps;
+    bool appsRead = false;
     // the watch's sports list and auto-detection, as read from the watch (worker thread fills them)
     std::optional<extras::Sports> sports;
     std::optional<extras::ActivitySwitches> autoDetect;
@@ -142,6 +153,23 @@ void LoadSettings() {
     for (auto& c : j.value("worldClock", nlohmann::json::array()))
         g.cities.push_back({c.value("name", ""), c.value("offset", 0), c.value("riseH", 7), c.value("riseM", 0),
                             c.value("setH", 16), c.value("setM", 0), c.value("lat", 0.0), c.value("lon", 0.0)});
+    if (j.contains("contacts")) {
+        g.contacts.clear();
+        for (auto& c : j["contacts"]) g.contacts.push_back({c.value("name", ""), c.value("number", "")});
+    }
+    if (j.contains("replies") && j["replies"].is_array() && j["replies"].size() == 2) {
+        for (int k = 0; k < 2; ++k) g.replies[k] = j["replies"][k].get<std::vector<std::string>>();
+        g.repliesSet = true;
+    }
+    if (j.contains("reminders")) {
+        g.reminders.clear();
+        for (auto& r : j["reminders"]) {
+            extras::Reminder x;
+            x.id = r.value("id", 1); x.year = r.value("y", 2026); x.month = r.value("mo", 1); x.day = r.value("d", 1);
+            x.hour = r.value("h", 9); x.minute = r.value("mi", 0); x.repeat = r.value("rep", 1); x.title = r.value("t", "");
+            g.reminders.push_back(x);
+        }
+    }
     if (auto m = j.value("monitor", nlohmann::json()); m.is_object()) {
         g.mon.managed = m.value("managed", false);
         g.mon.hr.monitoring = m.value("hr", true);
@@ -181,6 +209,15 @@ void SaveSettingsFile() {
         wc.push_back({{"name", c.name}, {"offset", c.offsetMinutes}, {"riseH", c.sunriseH}, {"riseM", c.sunriseM},
                       {"setH", c.sunsetH}, {"setM", c.sunsetM}, {"lat", c.lat}, {"lon", c.lon}});
     j["worldClock"] = wc;
+    nlohmann::json cs = nlohmann::json::array();
+    for (auto& c : g.contacts) cs.push_back({{"name", c.name}, {"number", c.number}});
+    j["contacts"] = cs;
+    if (g.repliesSet) j["replies"] = {g.replies[0], g.replies[1]};
+    nlohmann::json rs = nlohmann::json::array();
+    for (auto& r : g.reminders)
+        rs.push_back({{"id", r.id}, {"y", r.year}, {"mo", r.month}, {"d", r.day}, {"h", r.hour}, {"mi", r.minute},
+                      {"rep", r.repeat}, {"t", r.title}});
+    j["reminders"] = rs;
     std::ofstream(SettingsPath()) << j.dump(2);
 }
 
@@ -284,6 +321,15 @@ void PostSync() {
             Log(std::string("time: ") + e.what());
         }
         if (g.mon.managed) ApplyMonitor(s, g.mon);
+        try {
+            if (!g.contacts.empty()) s.Request(extras::kCmdContacts, extras::Contacts(g.contacts));
+            if (g.repliesSet) {
+                s.Request(extras::kCmdQuickReplies, extras::QuickReplies(0, g.replies[0]));
+                s.Request(extras::kCmdQuickReplies, extras::QuickReplies(1, g.replies[1]));
+            }
+        } catch (const std::exception& e) {
+            Log(std::string("contacts / quick replies: ") + e.what());
+        }
         if (!g.cities.empty()) {
             try {
                 s.Request(extras::kCmdWorldClock, extras::WorldClock(g.cities));
@@ -615,6 +661,186 @@ void DrawExtras(bool connected) {
     }
 }
 
+// ---------------------------------------------------------------- contacts, quick replies, reminders, apps
+template <class F>
+void PostV3(const char* label, uint16_t cmd, Bytes payload, F after) {
+    g.session->Post(label, [cmd, payload, after](WatchSession& s) {
+        auto f = s.Request(cmd, payload);
+        after(f.payload);
+    });
+}
+
+void DrawMore(bool connected) {
+    const int kContactPick = 0x7C0A;
+    // favourite contacts
+    ImGui::SeparatorText(T("Favourite contacts"));
+    bool sendContacts = false;
+    {
+        std::lock_guard<std::mutex> l(g.m);
+        if (auto it = g.edited.find(kContactPick); it != g.edited.end()) {
+            auto nl = it->second.find('\n');
+            if (nl != std::string::npos && g.contacts.size() < 40) {
+                g.contacts.push_back({it->second.substr(0, nl), it->second.substr(nl + 1)});
+                sendContacts = true;
+            }
+            g.edited.erase(it);
+        }
+    }
+    for (size_t i = 0; i < g.contacts.size(); ++i) {
+        ImGui::PushID(int(2000 + i));
+        ImGui::Text("%s  %s", g.contacts[i].name.c_str(), g.contacts[i].number.c_str());
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x - Em() * 3);
+        if (ImGui::SmallButton(T("Remove"))) {
+            g.contacts.erase(g.contacts.begin() + i);
+            sendContacts = true;
+            ImGui::PopID();
+            break;
+        }
+        ImGui::PopID();
+    }
+    if (platform::Mobile() && g.contacts.size() < 40 && WideButton(T("Add a contact"))) platform::PickContact(kContactPick);
+    if (sendContacts) {
+        SaveSettings();
+        if (connected)
+            PostV3(T("Favourite contacts"), extras::kCmdContacts, extras::Contacts(g.contacts),
+                   [](const Bytes&) { Log("contacts sent"); });
+    }
+
+    // quick replies
+    ImGui::SeparatorText(T("Quick replies"));
+    for (int k = 0; k < 2; ++k) {
+        ImGui::TextUnformatted(k == 0 ? T("To messages:") : T("To calls:"));
+        auto& v = g.replies[k];
+        bool changed = false;
+        for (size_t i = 0; i < v.size(); ++i) {
+            ImGui::PushID(int(3000 + k * 100 + i));
+            std::string text = v[i];
+            if (TextField("##reply", T("Quick reply"), text) && text != v[i]) {
+                v[i] = text;
+                changed = !platform::Mobile() ? false : true;
+            }
+            if (!platform::Mobile() && ImGui::IsItemDeactivatedAfterEdit()) changed = true;
+            if (ImGui::SmallButton(T("Remove"))) {
+                v.erase(v.begin() + i);
+                changed = true;
+                ImGui::PopID();
+                break;
+            }
+            ImGui::PopID();
+        }
+        ImGui::PushID(k);
+        if (v.size() < 8 && ImGui::Button(T("Add a reply"))) {
+            v.push_back(T("OK"));
+            changed = true;
+        }
+        ImGui::PopID();
+        if (changed) {
+            g.repliesSet = true;
+            SaveSettings();
+            if (connected)
+                PostV3(T("Quick replies"), extras::kCmdQuickReplies, extras::QuickReplies(k, v),
+                       [](const Bytes&) { Log("quick replies sent"); });
+        }
+    }
+
+    // event reminders
+    ImGui::SeparatorText(T("Event reminders"));
+    static const char* repeats[] = {"Once", "Daily", "Weekly", "Monthly", "Yearly"};
+    for (size_t i = 0; i < g.reminders.size(); ++i) {
+        auto& r = g.reminders[i];
+        ImGui::PushID(int(4000 + i));
+        ImGui::Text("%s  %04d-%02d-%02d %02d:%02d  (%s)", r.title.c_str(), r.year, r.month, r.day, r.hour, r.minute,
+                    T(repeats[std::clamp(r.repeat, 1, 5) - 1]));
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x - Em() * 3);
+        ImGui::BeginDisabled(!connected);
+        if (ImGui::SmallButton(T("Remove"))) {
+            auto cmd = extras::ReminderCmd(r, true);
+            PostV3(T("Event reminders"), extras::kCmdReminder, cmd, [](const Bytes&) { Log("reminder removed"); });
+            g.reminders.erase(g.reminders.begin() + i);
+            SaveSettings();
+            ImGui::EndDisabled();
+            ImGui::PopID();
+            break;
+        }
+        ImGui::EndDisabled();
+        ImGui::PopID();
+    }
+    static extras::Reminder draft = [] {
+        extras::Reminder r;
+        std::time_t t = std::time(nullptr) + 3600;
+        std::tm tm = *std::localtime(&t);
+        r.year = tm.tm_year + 1900; r.month = tm.tm_mon + 1; r.day = tm.tm_mday; r.hour = tm.tm_hour; r.minute = 0;
+        return r;
+    }();
+    TextField("##remtitle", T("Title"), draft.title);
+    ImGui::SetNextItemWidth(-1);
+    int date[3] = {draft.year, draft.month, draft.day};
+    if (ImGui::InputInt3("##date", date)) draft.year = date[0], draft.month = std::clamp(date[1], 1, 12), draft.day = std::clamp(date[2], 1, 31);
+    int tm2[2] = {draft.hour, draft.minute};
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::InputInt2("##time", tm2)) draft.hour = std::clamp(tm2[0], 0, 23), draft.minute = std::clamp(tm2[1], 0, 59);
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::BeginCombo("##repeat", T(repeats[std::clamp(draft.repeat, 1, 5) - 1]))) {
+        for (int i = 0; i < 5; ++i)
+            if (ImGui::Selectable(T(repeats[i]), draft.repeat == i + 1)) draft.repeat = i + 1;
+        ImGui::EndCombo();
+    }
+    ImGui::BeginDisabled(!connected || draft.title.empty() || g.reminders.size() >= 10);
+    if (WideButton(T("Add a reminder"))) {
+        int id = 1;
+        for (bool used = true; used; ) {
+            used = false;
+            for (auto& r : g.reminders) if (r.id == id) { used = true; ++id; }
+        }
+        draft.id = id;
+        g.reminders.push_back(draft);
+        SaveSettings();
+        PostV3(T("Event reminders"), extras::kCmdReminder, extras::ReminderCmd(draft, false),
+               [](const Bytes& r) { Log("reminder added (" + Hex(r, 3) + ")"); });
+        draft.title.clear();
+    }
+    ImGui::EndDisabled();
+
+    // mini apps
+    ImGui::SeparatorText(T("Apps on the watch"));
+    ImGui::BeginDisabled(!connected);
+    if (WideButton(T("Read from the watch##apps")))
+        PostV3(T("Apps on the watch"), extras::kCmdApps, extras::ListApps(), [](const Bytes& r) {
+            auto apps = extras::ParseApps(r);
+            std::lock_guard<std::mutex> l(g.m);
+            g.apps = apps;
+            g.appsRead = true;
+        });
+    ImGui::EndDisabled();
+    std::vector<extras::App> apps;
+    bool read;
+    {
+        std::lock_guard<std::mutex> l(g.m);
+        apps = g.apps;
+        read = g.appsRead;
+    }
+    if (read && apps.empty()) ImGui::TextDisabled("%s", T("No apps."));
+    for (size_t i = 0; i < apps.size(); ++i) {
+        ImGui::PushID(int(5000 + i));
+        ImGui::Text("%s %s  (%u KB)", apps[i].package.c_str(), apps[i].version.c_str(), apps[i].size / 1024);
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x - Em() * 5);
+        ImGui::BeginDisabled(!connected);
+        if (ImGui::SmallButton(T("Uninstall"))) {
+            std::string pkg = apps[i].package;
+            g.session->Post(T("Apps on the watch"), [pkg](WatchSession& s) {
+                s.Request(extras::kCmdApps, extras::UninstallApp(pkg));
+                auto f = s.Request(extras::kCmdApps, extras::ListApps());
+                auto list = extras::ParseApps(f.payload);
+                std::lock_guard<std::mutex> l(g.m);
+                g.apps = list;
+                Log("uninstalled " + pkg);
+            });
+        }
+        ImGui::EndDisabled();
+        ImGui::PopID();
+    }
+}
+
 void DrawWatch() {
     if (!platform::HasBluetooth()) {
         ImGui::TextWrapped("%s", T("Bluetooth on this system comes in a later version. You can still pack faces on the Faces tab."));
@@ -662,6 +888,7 @@ void DrawWatch() {
         }
         DrawWeather();
         DrawExtras(true);
+        DrawMore(true);
         ImGui::SeparatorText(T("Data folder"));
         double now = ImGui::GetTime();
         if (now - g.dataFolderChecked > 2) {

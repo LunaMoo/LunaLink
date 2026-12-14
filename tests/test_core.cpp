@@ -633,7 +633,7 @@ static Bytes ReadFile(const std::filesystem::path& p) {
 }
 
 static void TestWeather() {
-    // realme Link, 2026-12-13 07:19 (Miasto): its frame, rebuilt from its values
+    // realme Link, 2026-12-13 07:19: its payload (the place renamed), rebuilt from its values
     weather::Weather w;
     w.city = "Miasto";
     w.month = 12; w.day = 13; w.hour = 7; w.minute = 19; w.second = 12; w.weekday = 0;
@@ -641,8 +641,8 @@ static void TestWeather() {
     w.sunriseH = 7; w.sunriseM = 54; w.sunsetH = 15; w.sunsetM = 38;
     int days[5][3] = {{2, -1, -5}, {0x12, 4, 3}, {3, 7, 1}, {2, 5, 1}, {2, 5, 2}};
     for (auto& d : days) w.days.push_back({d[0], d[1], d[2]});
-    Bytes want = FromHex("33 DA AD DA AD 01 DD 00 3A 00 0F 00 03 0C 0D 07 13 0C 00 01 62 63 5F 00 00 00 00 4B 00 02 01 30 07 09 08 00 00 00 00 00 00 00 00 00 07 36 0F 26 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 4B 00 08 07 36 0F 26 02 63 5F 12 68 67 03 6B 65 02 69 65 02 69 66 00 00 00 00 00 00 02 00 00 00 00 00 00 00 00 00 09 4D 69 61 73 74 6F 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 02 63 5F 12 68 67 03 6B 65 02 69 65 02 69 66 00 00 00 00 00 00 4D 69 61 73 74 6F 3F 42");
-    CHECK(EncodeV3(weather::kCmd, 0x0F, weather::Payload(w)) == want);
+    Bytes want = FromHex("03 0C 0D 07 13 0C 00 01 62 63 5F 00 00 00 00 4B 00 02 01 30 07 09 08 00 00 00 00 00 00 00 00 00 07 36 0F 26 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 4B 00 08 07 36 0F 26 02 63 5F 12 68 67 03 6B 65 02 69 65 02 69 66 00 00 00 00 00 00 02 00 00 00 00 00 00 00 00 00 06 4D 69 61 73 74 6F 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 02 63 5F 12 68 67 03 6B 65 02 69 65 02 69 66 00 00 00 00 00 00 4D 69 61 73 74 6F");
+    CHECK(weather::Payload(w) == want);
 
     // Open-Meteo's reply
     std::string reply = R"({"current":{"time":"2026-12-14T00:15","temperature_2m":-0.6,"relative_humidity_2m":91,
@@ -711,6 +711,29 @@ static void TestExtras() {
     CHECK(std::string(extras::SportName(0x30)) == "Outdoor running");
 }
 
+static void TestExtras2() {
+    // realme Link, 2026-12-14
+    // made-up contacts in the captured layout: number length, number[15], name length, name[32]
+    std::vector<extras::Contact> c = {{"Ala Kot", "+48123456789"}, {"Jan", "500600700"}};
+    Bytes got = extras::Contacts(c);
+    CHECK(got.size() == 5 + 2 * 49 && got[0] == 0x10 && got[1] == 0x01 && got[2] == 2 && got[4] == 2);
+    CHECK(got[5] == 12 && std::string((const char*)&got[6], 12) == "+48123456789" && got[21] == 7);
+    CHECK(std::string((const char*)&got[22], 7) == "Ala Kot" && got[54] == 9);
+    Bytes q = FromHex("01 03 01 00 25 4E 61 20 73 70 6F 74 6B 61 6E 69 75 2E 20 4F 64 65 7A 77 C4 99 20 73 69 C4 99 20 70 C3 B3 C5 BA 6E 69 65 6A 2E 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 03 00 15 4F 64 64 7A 77 6F 6E 69 C4 99 20 70 C3 B3 C5 BA 6E 69 65 6A 2E 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 04 00 0F 4E 69 65 20 6D 6F 67 C4 99 20 74 65 72 61 7A 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00");
+    std::vector<std::string> calls;
+    for (size_t i = 2; i + 71 <= q.size(); i += 71) calls.push_back(std::string((const char*)&q[i + 3], q[i + 2]));
+    Bytes qg = extras::QuickReplies(1, calls);
+    CHECK(qg.size() == q.size() && qg[0] == 1 && qg[1] == 3);
+    for (size_t i = 0; i < 3; ++i) CHECK(std::equal(qg.begin() + 4 + 71 * i, qg.begin() + 2 + 71 * (i + 1), q.begin() + 4 + 71 * i));
+    extras::Reminder r;
+    r.id = 2; r.year = 2026; r.month = 12; r.day = 18; r.hour = 1; r.minute = 48; r.repeat = 1; r.title = "hejka1";
+    CHECK(extras::ReminderCmd(r, false) == FromHex("00 01 01 02 00 00 00 EA 07 0C 12 01 30 00 01 01 02 06 06 68 65 6A 6B 61 31 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 68 65 6A 6B 61 31 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"));
+    auto apps = extras::ParseApps(FromHex("02 03 00 01 00 00 00 00 00 00 00 00 00 00 00 00 A0 00 BE 6B 51 00 0F 60 03 00 03 00 00 00 00 00 00 00 00 00 00 2C 00 00 00 BB 87 08 00 0E 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 63 6F 6D 2E 78 66 61 69 74 68 2E 6D 61 70 31 2E 31 2E 38 24 04 00 00 F1 70 09 00 17 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 63 6F 6D 2E 74 69 63 6B 74 69 63 6B 2E 74 61 73 6B 2E 77 61 74 63 68 31 2E 30 2E 36 09 00 00 00 96 9B 3C 00 15 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 63 6F 6D 2E 78 66 61 69 74 68 2E 77 68 61 63 6B 61 6D 6F 6C 65 31 2E 30 2E 38"));
+    CHECK(apps.size() == 3 && apps[0].package == "com.xfaith.map" && apps[0].version == "1.1.8" && apps[0].size == 559035);
+    CHECK(apps[2].package == "com.xfaith.whackamole");
+    CHECK(extras::UninstallApp("com.xfaith.game-2048") == FromHex("02 02 15 01 00 00 00 63 6F 6D 2E 78 66 61 69 74 68 2E 67 61 6D 65 2D 32 30 34 38 00"));
+}
+
 int main(int argc, char** argv) {
     if (argc == 3 && std::strcmp(argv[1], "--face") == 0) {  // pack a face folder and print what came out
         FileTree tree;
@@ -741,6 +764,7 @@ int main(int argc, char** argv) {
         {"TestWeather", TestWeather},
         {"TestMonitor", TestMonitor},
         {"TestExtras", TestExtras},
+        {"TestExtras2", TestExtras2},
     };
     for (auto& t : tests) {
         std::printf("%s\n", t.first);

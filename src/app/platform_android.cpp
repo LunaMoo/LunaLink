@@ -214,6 +214,7 @@ void RingPhone(bool on) {
     if (env->ExceptionCheck()) env->ExceptionClear();
 }
 bool PhoneRinging() { return StaticBool(g_finder, "ringing"); }
+void PickContact(int id) { CallVoid(g_activity, "pickContact", "(I)V", jint(id)); }
 
 void HoldMedia(bool on) {
     JNIEnv* env = Env();

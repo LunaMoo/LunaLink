@@ -51,4 +51,41 @@ std::optional<Sports> ParseSports(const Bytes& reply);
 Bytes WriteSports(const Sports& s);
 const char* SportName(int type);  // English, IDO's names
 
+// Favourite contacts, v3 0x39: 10 01 | count | 00 | count | per contact: number length | number[15] |
+// name length | name[32] (UTF-8). The watch answers 10 00 01 count count 00. At most 40.
+constexpr uint16_t kCmdContacts = 0x0039;
+struct Contact {
+    std::string name, number;
+};
+Bytes Contacts(const std::vector<Contact>& list);
+
+// Quick replies, v3 0x0FFF: kind (0 messages, 1 calls) | count | per reply: id u16 | length | text[68].
+// The watch answers 01.
+constexpr uint16_t kCmdQuickReplies = 0x0FFF;
+Bytes QuickReplies(int kind, const std::vector<std::string>& texts);
+
+// Event reminders, v3 0x36 (244 bytes): 00 | 1 add, 2 delete | 01 | id | 00 00 00 | year u16 | month | day |
+// hour | minute | 00 | repeat | 01 02 | title length | note length | title[75] | note[150].
+// Repeat as realme Link sends it: 1 once, 3 weekly, 4 another choice (2, 5 likely daily, yearly).
+// The watch answers 01 00 <op>.
+constexpr uint16_t kCmdReminder = 0x0036;
+struct Reminder {
+    int id = 1;
+    int year = 2026, month = 1, day = 1, hour = 9, minute = 0;
+    int repeat = 1;
+    std::string title;
+};
+Bytes ReminderCmd(const Reminder& r, bool remove);
+
+// Mini apps on the watch, v3 0x62: list 02 03 00 01 00 00 00 -> entries with size u32, name length,
+// version length, 16 x 0, package name, version; uninstall 02 02 | name length + 1 | 01 00 00 00 | name 0.
+constexpr uint16_t kCmdApps = 0x0062;
+struct App {
+    std::string package, version;
+    uint32_t size = 0;
+};
+Bytes ListApps();
+std::vector<App> ParseApps(const Bytes& reply);
+Bytes UninstallApp(const std::string& package);
+
 }  // namespace ll::extras

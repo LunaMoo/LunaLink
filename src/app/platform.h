@@ -87,6 +87,8 @@ bool CurrentLocation(double& lat, double& lon, std::string& place);
 
 // "Find my phone": ring loudly (even on silent) and vibrate, until stopped (at most a minute).
 void RingPhone(bool on);
+// The system contact picker; Callbacks::onText(id, "name\nnumber"). Desktop: nothing.
+void PickContact(int id);
 bool PhoneRinging();
 
 // Blocking HTTPS for the assistant, from any thread but the UI's.

@@ -46,6 +46,7 @@ bool LocationGranted() { return false; }
 void AskLocation() {}
 bool CurrentLocation(double&, double&, std::string&) { return false; }
 void RingPhone(bool) {}
+void PickContact(int) {}
 bool PhoneRinging() { return false; }
 std::string DataFolder() { return ""; }
 void PickDataFolder() {}

@@ -131,4 +131,86 @@ const char* SportName(int t) {
     }
 }
 
+namespace {
+// whole UTF-8 characters, at most n bytes
+std::string Cut(const std::string& s, size_t n) {
+    size_t cut = std::min(s.size(), n);
+    while (cut > 0 && cut < s.size() && (uint8_t(s[cut]) & 0xC0) == 0x80) --cut;
+    return s.substr(0, cut);
+}
+void Field(Bytes& p, const std::string& s, size_t width) {
+    p.insert(p.end(), s.begin(), s.end());
+    p.insert(p.end(), width - s.size(), 0);
+}
+}  // namespace
+
+Bytes Contacts(const std::vector<Contact>& list) {
+    size_t n = std::min<size_t>(list.size(), 40);
+    Bytes p = {0x10, 0x01, uint8_t(n), 0x00, uint8_t(n)};
+    for (size_t i = 0; i < n; ++i) {
+        std::string num = Cut(list[i].number, 15), name = Cut(list[i].name, 32);
+        p.push_back(uint8_t(num.size()));
+        Field(p, num, 15);
+        p.push_back(uint8_t(name.size()));
+        Field(p, name, 32);
+    }
+    return p;
+}
+
+Bytes QuickReplies(int kind, const std::vector<std::string>& texts) {
+    Bytes p = {uint8_t(kind), uint8_t(texts.size())};
+    uint16_t id = 1;
+    for (auto& t : texts) {
+        std::string s = Cut(t, 67);
+        p.push_back(uint8_t(id));
+        p.push_back(uint8_t(id >> 8));
+        ++id;
+        p.push_back(uint8_t(s.size()));
+        Field(p, s, 68);
+    }
+    return p;
+}
+
+Bytes ReminderCmd(const Reminder& r, bool remove) {
+    std::string t = Cut(r.title, 74);
+    Bytes p = {0x00, uint8_t(remove ? 2 : 1), 0x01, uint8_t(r.id), 0, 0, 0, uint8_t(r.year), uint8_t(r.year >> 8),
+               uint8_t(r.month), uint8_t(r.day), uint8_t(r.hour), uint8_t(r.minute), 0x00, uint8_t(r.repeat),
+               0x01, 0x02, uint8_t(t.size()), uint8_t(t.size())};
+    Field(p, t, 75);
+    Field(p, t, 150);
+    return p;
+}
+
+Bytes ListApps() { return {0x02, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00}; }
+
+std::vector<App> ParseApps(const Bytes& r) {
+    std::vector<App> apps;
+    auto printable = [](uint8_t c) { return c >= 0x21 && c < 0x7F; };
+    for (size_t i = 4; i + 18 < r.size(); ++i) {
+        size_t n = r[i], v = r[i + 1];
+        if (n < 3 || n > 60 || v < 1 || v > 20 || i + 18 + n + v > r.size()) continue;
+        bool zeros = true;
+        for (size_t k = 0; k < 16 && zeros; ++k) zeros = r[i + 2 + k] == 0;
+        if (!zeros) continue;
+        size_t a = i + 18;
+        bool ok = true;
+        for (size_t k = 0; k < n + v && ok; ++k) ok = printable(r[a + k]);
+        if (!ok || std::string(r.begin() + a, r.begin() + a + 4) != "com.") continue;
+        App app;
+        app.package.assign(r.begin() + a, r.begin() + a + n);
+        app.version.assign(r.begin() + a + n, r.begin() + a + n + v);
+        app.size = uint32_t(r[i - 4]) | uint32_t(r[i - 3]) << 8 | uint32_t(r[i - 2]) << 16 | uint32_t(r[i - 1]) << 24;
+        apps.push_back(app);
+        i = a + n + v - 1;
+    }
+    return apps;
+}
+
+Bytes UninstallApp(const std::string& package) {
+    Bytes p = {0x02, 0x02, uint8_t(package.size() + 1), 0x01, 0x00, 0x00, 0x00};
+    p.insert(p.end(), package.begin(), package.end());
+    p.push_back(0);
+    return p;
+}
+
 }  // namespace ll::extras
