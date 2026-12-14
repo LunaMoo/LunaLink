@@ -124,3 +124,33 @@ in `glyphix.h`. What the phone answers:
   sends voice as MP3 to Google Speech; LunaLink transcribes it itself and answers in Google's format.
 - Not built: `start_js_plugin` / `exec_plugin_route_v2` (map tiles through a JS server on the phone) and `ffi`
   (the phone writing files on the watch).
+
+## Map app (com.xfaith.map)
+
+The map app's phone half (`server.jsc`, started with `start_js_plugin`, answered `{"code":200}`) runs on
+the phone. The watch asks it for tiles with `exec_plugin_route_v2` (type 04), route `missTile`; params and
+args are UBJSON nested as byte arrays: `{tiles:[{z,x,y}], tileType (0 map, 1 satellite), provider
+"google_map", language, key}`. The phone answers the task at once with a message from `aa` to
+`local.control`, tag `topic`, app = taskId, msg `{"code":200,"msg":"","data":"{\"code\":200,\"data\":false}"}`,
+then for each tile:
+
+| ffi call | arguments | result |
+|---|---|---|
+| access | path | 0 present, -1 missing |
+| prefix_open | dir, path.cache, 0x242 | handle |
+| write_by_offset | handle, offset, up to 19942 bytes | bytes written |
+| suffix_close | handle, path.cache, path | 0 |
+
+and then an empty message from `com.xfaith.map.@server` to `com.xfaith.map` makes the app redraw. Paths:
+`/data/files/com.xfaith.map/tiles/google_map/z/x/y/normal.png` or `satellite.png`.
+
+ffi arguments: `04` int32 LE, `81` u16 LE length + bytes (strings with their 0; the function name without),
+`C1` u16 size (a buffer to fill). Answer: `04` int32 result, then filled buffers.
+
+Tiles are "PGF" pictures (not the wavelet format): `"PGF" 0`, 16 × 0, `01 00 00 00`, `1C 00 00 00`, then at 28:
+width u16, height u16, `00 01`, `06`, compressed 0/1, colours u16, colours × 4 u16, `01 00`, and when
+compressed a u32 size; then 8-bit palette indices followed by the RGBA palette, as one LZ4 block when
+compressed.
+
+LunaLink fills the tiles from OpenStreetMap (map) and Esri World Imagery (satellite), or from Google's Map
+Tiles API with the user's own key.

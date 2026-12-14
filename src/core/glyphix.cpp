@@ -266,4 +266,63 @@ Bytes FetchResult(int status, const std::string& contentType, const std::string&
     return b;
 }
 
+FfiArg FfiInt(int32_t v) {
+    FfiArg a;
+    a.kind = FfiArg::Int;
+    a.value = v;
+    return a;
+}
+
+FfiArg FfiString(const std::string& s) {
+    FfiArg a;
+    a.kind = FfiArg::Buffer;
+    a.bytes.assign(s.begin(), s.end());
+    a.bytes.push_back(0);
+    return a;
+}
+
+FfiArg FfiBytes(const Bytes& b) {
+    FfiArg a;
+    a.kind = FfiArg::Buffer;
+    a.bytes = b;
+    return a;
+}
+
+FfiArg FfiOut(uint16_t size) {
+    FfiArg a;
+    a.kind = FfiArg::Out;
+    a.value = size;
+    return a;
+}
+
+Bytes FfiCall(const std::string& function, const std::vector<FfiArg>& args) {
+    Bytes b;
+    auto buffer = [&](const uint8_t* p, size_t n) {
+        b.push_back(0x81);
+        b.push_back(uint8_t(n));
+        b.push_back(uint8_t(n >> 8));
+        b.insert(b.end(), p, p + n);
+    };
+    buffer(reinterpret_cast<const uint8_t*>(function.data()), function.size());
+    for (auto& a : args) {
+        if (a.kind == FfiArg::Int) {
+            b.push_back(0x04);
+            for (int i = 0; i < 4; ++i) b.push_back(uint8_t(uint32_t(a.value) >> (8 * i)));
+        } else if (a.kind == FfiArg::Buffer) {
+            buffer(a.bytes.data(), a.bytes.size());
+        } else {
+            b.push_back(0xC1);
+            b.push_back(uint8_t(a.value));
+            b.push_back(uint8_t(a.value >> 8));
+        }
+    }
+    return CallBody("ffi", b);
+}
+
+bool FfiResult(const Bytes& answer, int32_t& result) {
+    if (answer.size() < 5 || answer[0] != 0x04) return false;
+    result = int32_t(uint32_t(answer[1]) | uint32_t(answer[2]) << 8 | uint32_t(answer[3]) << 16 | uint32_t(answer[4]) << 24);
+    return true;
+}
+
 }  // namespace ll::glyphix

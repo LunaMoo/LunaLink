@@ -19,6 +19,8 @@
 #include "monitor.h"
 #include "extras.h"
 #include "glyphix.h"
+#include "pgf.h"
+#include "maps.h"
 #include "music.h"
 #include "msbc.h"
 #include "iwf.h"
@@ -789,6 +791,80 @@ static void TestGlyphix() {
     CHECK(hl + 2 + 2 == fr.size() && fr[2] == '{' && fr[2 + hl - 1] == '}');
 }
 
+static void TestPgf() {
+    // a made-up 256x256 "map": three colours in stripes
+    std::vector<uint8_t> img(256 * 256 * 4);
+    for (int y = 0; y < 256; ++y)
+        for (int x = 0; x < 256; ++x) {
+            uint8_t* p = &img[(y * 256 + x) * 4];
+            int c = (x / 16 + y / 32) % 3;
+            p[0] = c == 0 ? 0xF5 : c == 1 ? 0xB5 : 0x73;
+            p[1] = c == 0 ? 0xF2 : c == 1 ? 0xD3 : 0xA7;
+            p[2] = c == 0 ? 0xF0 : c == 1 ? 0x88 : 0x17;
+            p[3] = 0xFF;
+        }
+    Bytes f = pgf::Encode(img.data(), 256, 256);
+    // the captured header layout
+    CHECK(f.size() > 46 && f[0] == 'P' && f[20] == 1 && f[24] == 0x1C && f[28] == 0x00 && f[29] == 0x01);
+    CHECK(f[32] == 0x00 && f[33] == 0x01 && f[34] == 0x06 && f[35] == 0x01 && f[36] == 3 && f[38] == 12 && f[40] == 1);
+    CHECK((f[42] | f[43] << 8 | f[44] << 16) == int(f.size() - 46));
+    std::vector<uint8_t> back;
+    int w = 0, h = 0;
+    CHECK(pgf::Decode(f, back, w, h) && w == 256 && h == 256 && back == img);
+}
+
+static void TestMaps() {
+    // ffi calls as realme Link sends them (tile 1/0/0, made up)
+    std::string path = "/data/files/com.xfaith.map/tiles/google_map/1/0/0/normal.png";
+    Bytes access = glyphix::FfiCall("access", {glyphix::FfiString(path)});
+    Bytes want = {'f', 'f', 'i', 0, 1, 0x81, 6, 0, 'a', 'c', 'c', 'e', 's', 's', 0x81, uint8_t(path.size() + 1), 0};
+    want.insert(want.end(), path.begin(), path.end());
+    want.push_back(0);
+    CHECK(access == want);
+    Bytes open = glyphix::FfiCall("prefix_open", {glyphix::FfiString("d"), glyphix::FfiString("d/c"), glyphix::FfiInt(0x242)});
+    Bytes tail = {0x04, 0x42, 0x02, 0x00, 0x00};
+    CHECK(Bytes(open.end() - 5, open.end()) == tail);
+    Bytes crc = glyphix::FfiCall("calc_file_crc32", {glyphix::FfiString("p"), glyphix::FfiOut(4)});
+    Bytes out = {0xC1, 0x04, 0x00};
+    CHECK(Bytes(crc.end() - 3, crc.end()) == out);
+    Bytes data(20000, 7);
+    Bytes w = glyphix::FfiCall("write_by_offset", {glyphix::FfiInt(1), glyphix::FfiInt(0x4DE6), glyphix::FfiBytes(Bytes(data.begin(), data.begin() + maps::kChunk))});
+    Bytes head = {0x04, 1, 0, 0, 0, 0x04, 0xE6, 0x4D, 0, 0, 0x81, 0xE6, 0x4D};
+    CHECK(Bytes(w.begin() + 23, w.begin() + 36) == head);
+    int32_t r = 0;
+    CHECK(glyphix::FfiResult({0x04, 0xFF, 0xFF, 0xFF, 0xFF}, r) && r == -1);
+    CHECK(glyphix::FfiResult({0x04, 0xF6, 0xFF, 0xFF, 0xFF, 0xC1, 0x04, 0x00, 1, 2, 3, 4}, r) && r == -10);
+
+    // a missTile request: params and args are UBJSON inside UBJSON
+    nlohmann::json args = {{"tiles", nlohmann::json::array({{{"z", 3}, {"x", 4}, {"y", 2}}, {{"z", 3}, {"x", 5}, {"y", 2}}})},
+                           {"tileType", 1}, {"provider", "google_map"}, {"language", "pl-PL"}, {"key", "x"}};
+    Bytes ab = glyphix::ToUbjson(args);
+    nlohmann::json params = {{"pkgName", maps::kServer}, {"route", "missTile"}, {"taskId", "com.xfaith.map-server-task-1"},
+                             {"options", R"({"needResponse":true})"}, {"args", nlohmann::json::binary({ab.begin(), ab.end()})}};
+    Bytes pb = glyphix::ToUbjson(params);
+    nlohmann::json call = {{"appId", maps::kApp}, {"params", nlohmann::json::binary({pb.begin(), pb.end()})}};
+    nlohmann::json decoded = glyphix::FromUbjson(glyphix::ToUbjson(call));
+    maps::Request req;
+    CHECK(maps::ParseMissTile(decoded, req));
+    CHECK(req.taskId == "com.xfaith.map-server-task-1" && req.tileType == 1 && req.tiles.size() == 2 && req.tiles[1].x == 5);
+    CHECK(maps::TilePath(req, req.tiles[0]) == "/data/files/com.xfaith.map/tiles/google_map/3/4/2/satellite.png");
+    CHECK(maps::TileUrl(0, {3, 4, 2}) == "https://tile.openstreetmap.org/3/4/2.png");
+    CHECK(maps::TileUrl(1, {3, 4, 2}).find("World_Imagery/MapServer/tile/3/2/4") != std::string::npos);
+    CHECK(maps::TileUrl(0, {3, 4, 2}, "K", "S") == "https://tile.googleapis.com/v1/2dtiles/3/4/2?session=S&key=K");
+    CHECK(maps::ParseGoogleSession(R"({"session":"abc","expiry":"1"})") == "abc");
+
+    // a photo-like tile stays decodable whether or not it gets compressed
+    std::vector<uint8_t> noise(256 * 256 * 4);
+    uint32_t seed = 1;
+    for (auto& b : noise) b = uint8_t((seed = seed * 1103515245 + 12345) >> 16);
+    for (size_t i = 3; i < noise.size(); i += 4) noise[i] = 255;
+    Bytes f = pgf::Encode(noise.data(), 256, 256);
+    std::vector<uint8_t> back;
+    int bw = 0, bh = 0;
+    CHECK(pgf::Decode(f, back, bw, bh) && bw == 256 && back.size() == noise.size());
+    CHECK(f[35] == 0 && f.size() == 42 + 65536 + 256 * 4);
+}
+
 int main(int argc, char** argv) {
     if (argc == 3 && std::strcmp(argv[1], "--face") == 0) {  // pack a face folder and print what came out
         FileTree tree;
@@ -821,6 +897,8 @@ int main(int argc, char** argv) {
         {"TestExtras", TestExtras},
         {"TestExtras2", TestExtras2},
         {"TestGlyphix", TestGlyphix},
+        {"TestPgf", TestPgf},
+        {"TestMaps", TestMaps},
     };
     for (auto& t : tests) {
         std::printf("%s\n", t.first);

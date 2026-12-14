@@ -58,7 +58,7 @@ add_library(lunalink_core STATIC
     src/core/d1.cpp
     src/core/iwf.cpp
     src/core/session.cpp src/core/health.cpp
-    src/core/music.cpp src/core/ai.cpp src/core/msbc.c src/core/assistant.cpp src/core/weather.cpp src/core/monitor.cpp src/core/extras.cpp src/core/glyphix.cpp
+    src/core/music.cpp src/core/ai.cpp src/core/msbc.c src/core/assistant.cpp src/core/weather.cpp src/core/monitor.cpp src/core/extras.cpp src/core/glyphix.cpp src/core/pgf.cpp src/core/maps.cpp
     src/core/third_party.cpp
     ${miniz_SOURCE_DIR}/miniz.c
 )

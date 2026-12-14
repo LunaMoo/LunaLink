@@ -3,7 +3,9 @@
 #include <chrono>
 #include <ctime>
 
+#include "pgf.h"
 #include "platform.h"
+#include "stb_image.h"
 
 namespace ll {
 
@@ -76,6 +78,15 @@ void WatchApps::SetAssistant(const assistant::Config& c) {
     config_ = c;
 }
 
+void WatchApps::SetGoogleMapsKey(const std::string& key) {
+    std::lock_guard<std::mutex> l(m_);
+    if (key == googleKey_) return;
+    googleKey_ = key;
+    googleSession_[0].clear();
+    googleSession_[1].clear();
+    tilesDone_.clear();
+}
+
 void WatchApps::Work(std::function<void()> job) {
     {
         std::lock_guard<std::mutex> l(m_);
@@ -112,7 +123,13 @@ void WatchApps::Message(const std::string& from, const std::string& to, const st
 
 void WatchApps::OnState(bool up) {
     up_ = up;
+    {
+        std::lock_guard<std::mutex> l(m_);
+        tilesDone_.clear();
+    }
     if (!up) {
+        std::lock_guard<std::mutex> l(wm_);
+        pending_.clear();  // waiting calls see a broken promise
         log_("watch apps link down");
         return;
     }
@@ -139,7 +156,15 @@ void WatchApps::OnData(const Bytes& data) {
 }
 
 void WatchApps::Handle(const glyphix::Frame& f) {
-    if (f.type == glyphix::Answer) return;
+    if (f.type == glyphix::Answer) {
+        std::lock_guard<std::mutex> l(wm_);
+        auto it = pending_.find(f.id);
+        if (it != pending_.end()) {
+            it->second.set_value(f.body);
+            pending_.erase(it);
+        }
+        return;
+    }
     std::string name;
     Bytes args;
     if (!glyphix::SplitCall(f.body, name, args)) return;
@@ -197,6 +222,24 @@ void WatchApps::Handle(const glyphix::Frame& f) {
         }
         return;
     }
+    if (name == "start_js_plugin") {  // the map app's phone half: done natively here
+        std::string ans = R"({"code":200})";
+        Send(f.id, glyphix::Answer, Bytes(ans.begin(), ans.end()));
+        return;
+    }
+    if (name == "exec_plugin_route_v2") {
+        maps::Request r;
+        if (maps::ParseMissTile(a, r)) {
+            Message("aa", "local.control", "topic", r.taskId, maps::TaskAnswer());
+            Work([this, r] { MissTiles(r); });
+        } else {
+            std::string route, task;
+            json args;
+            maps::ParseRoute(a, route, task, args);
+            log_("watch app route " + route + " (not supported)");
+        }
+        return;
+    }
     if (name == "mas_http_fetch") {
         json p = json::parse(Text(a["params"]), nullptr, false);
         if (p.is_object()) Work([this, p] { Fetch(p); });
@@ -249,6 +292,114 @@ void WatchApps::Fetch(const json& p) {
         Bytes b = glyphix::FetchResult(status, type, body);
         return std::string(b.begin(), b.end());
     }());
+}
+
+bool WatchApps::Ffi(const std::string& function, const std::vector<glyphix::FfiArg>& args, int32_t& result) {
+    uint8_t id;
+    std::future<Bytes> answer;
+    {
+        std::lock_guard<std::mutex> l(wm_);
+        id = nextId_++;
+        auto& p = pending_[id];
+        p = std::promise<Bytes>();
+        answer = p.get_future();
+    }
+    Send(id, glyphix::Call, glyphix::FfiCall(function, args));
+    if (answer.wait_for(std::chrono::seconds(10)) != std::future_status::ready) {
+        std::lock_guard<std::mutex> l(wm_);
+        pending_.erase(id);
+        return false;
+    }
+    try {
+        return glyphix::FfiResult(answer.get(), result);
+    } catch (...) {
+        return false;  // the link went down
+    }
+}
+
+void WatchApps::MissTiles(const maps::Request& r) {
+    int sent = 0;
+    for (auto& t : r.tiles) {
+        if (!up_) return;
+        {
+            std::lock_guard<std::mutex> l(m_);
+            if (tilesDone_.count({r.tileType, t})) continue;  // the watch asks for the same tiles many times
+        }
+        if (!SendTile(r, t)) continue;
+        {
+            std::lock_guard<std::mutex> l(m_);
+            tilesDone_.insert({r.tileType, t});
+        }
+        ++sent;
+        Message(maps::kServer, maps::kApp, "", maps::kApp, "");  // redraw
+    }
+    if (sent) log_("map: sent " + std::to_string(sent) + " tile(s)");
+}
+
+bool WatchApps::SendTile(const maps::Request& r, const maps::Tile& t) {
+    std::string path = maps::TilePath(r, t), cache = path + ".cache";
+    int32_t res = -1;
+    if (Ffi("access", {glyphix::FfiString(path)}, res) && res == 0) return true;  // already on the watch
+    std::string key, session;
+    {
+        std::lock_guard<std::mutex> l(m_);
+        key = googleKey_;
+        session = googleSession_[r.tileType == 1];
+    }
+    if (!key.empty() && session.empty()) {
+        assistant::HttpRequest q;
+        q.url = maps::GoogleSessionUrl(key);
+        q.headers.push_back({"Content-Type", "application/json"});
+        std::string b = maps::GoogleSessionBody(r.tileType, r.language);
+        q.body.assign(b.begin(), b.end());
+        auto res2 = platform::Http(q);
+        session = maps::ParseGoogleSession(std::string(res2.body.begin(), res2.body.end()));
+        if (session.empty()) {
+            log_("map: Google refused the key (" + std::to_string(res2.status) + "), using OpenStreetMap");
+            std::lock_guard<std::mutex> l(m_);
+            googleKey_.clear();
+            key.clear();
+        } else {
+            std::lock_guard<std::mutex> l(m_);
+            googleSession_[r.tileType == 1] = session;
+        }
+    }
+    assistant::HttpRequest q;
+    q.get = true;
+    q.url = maps::TileUrl(r.tileType, t, key, session);
+    q.headers.push_back({"User-Agent", "LunaLink/1.0 (+https://github.com/LunaMoo/LunaLink)"});
+    auto img = platform::Http(q);
+    int w = 0, h = 0, n = 0;
+    stbi_uc* px = img.status == 200 && !img.body.empty()
+                      ? stbi_load_from_memory(img.body.data(), int(img.body.size()), &w, &h, &n, 4)
+                      : nullptr;
+    if (!px) {
+        log_("map: no tile " + std::to_string(t.z) + "/" + std::to_string(t.x) + "/" + std::to_string(t.y) + " (" +
+             std::to_string(img.status) + ")");
+        return false;
+    }
+    Bytes file = pgf::Encode(px, w, h);
+    stbi_image_free(px);
+    int32_t handle = -1;
+    if (!Ffi("prefix_open", {glyphix::FfiString(maps::TileDir(r, t)), glyphix::FfiString(cache), glyphix::FfiInt(0x242)},
+             handle) ||
+        handle < 0) {
+        log_("map: the watch did not open the tile file");
+        return false;
+    }
+    for (size_t off = 0; off < file.size(); off += maps::kChunk) {
+        size_t len = std::min(maps::kChunk, file.size() - off);
+        int32_t wrote = -1;
+        Bytes part(file.begin() + off, file.begin() + off + len);
+        if (!Ffi("write_by_offset", {glyphix::FfiInt(handle), glyphix::FfiInt(int32_t(off)), glyphix::FfiBytes(part)}, wrote) ||
+            wrote != int32_t(len)) {
+            log_("map: writing a tile failed");
+            Ffi("suffix_close", {glyphix::FfiInt(handle), glyphix::FfiString(cache), glyphix::FfiString(cache)}, res);
+            return false;
+        }
+    }
+    return Ffi("suffix_close", {glyphix::FfiInt(handle), glyphix::FfiString(cache), glyphix::FfiString(path)}, res) &&
+           res == 0;
 }
 
 void WatchApps::OnNotification(const std::string& key, const std::string& pkg, const std::string& title,

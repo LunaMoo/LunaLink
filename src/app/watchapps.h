@@ -4,6 +4,8 @@
 #pragma once
 #include <condition_variable>
 #include <deque>
+#include <future>
+#include <map>
 #include <functional>
 #include <mutex>
 #include <set>
@@ -12,6 +14,7 @@
 
 #include "assistant.h"
 #include "glyphix.h"
+#include "maps.h"
 
 namespace ll {
 
@@ -22,6 +25,8 @@ public:
     ~WatchApps();
 
     void SetAssistant(const assistant::Config& c);
+    // Map tiles: empty key = OpenStreetMap / Esri; a Google Maps Platform key (Map Tiles API) = Google's.
+    void SetGoogleMapsKey(const std::string& key);
     void OnState(bool up);           // the link came up / went down (any thread)
     void OnData(const Bytes& data);  // from the link (any thread)
     // A forwarded notification; WhatsApp ones also go to the watch's reply app.
@@ -37,6 +42,10 @@ private:
                  const std::string& msg);
     void Work(std::function<void()> job);
     void Fetch(const nlohmann::json& p);
+    // Calls an ffi function on the watch and waits for its result (false: no answer).
+    bool Ffi(const std::string& function, const std::vector<glyphix::FfiArg>& args, int32_t& result);
+    void MissTiles(const maps::Request& r);
+    bool SendTile(const maps::Request& r, const maps::Tile& t);
 
     LogFn log_;
     std::mutex m_, wm_;
@@ -45,6 +54,9 @@ private:
     bool up_ = false;
     assistant::Config config_;
     std::set<std::string> repliesSeen_;
+    std::map<uint8_t, std::promise<Bytes>> pending_;
+    std::set<std::pair<int, maps::Tile>> tilesDone_;  // this link session
+    std::string googleKey_, googleSession_[2];
     std::deque<std::function<void()>> jobs_;
     std::condition_variable cv_;
     bool quit_ = false;

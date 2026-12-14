@@ -63,4 +63,20 @@ Bytes AppMessage(const std::string& from, const std::string& to, const std::stri
 // gx.fetch's answer to mas_http_fetch: header length u16 BE | {"error":0,"status":...,"headers":{...}} | body
 Bytes FetchResult(int status, const std::string& contentType, const std::string& body);
 
+// "ffi": the phone calls functions of the watch (file access for the map app's tiles). Arguments:
+//   04 int32 LE | 81 length u16 LE + bytes (strings carry their 0) | C1 size u16 LE (a buffer to fill)
+// The name is a byte argument without the 0. The answer: 04 result int32, then the filled buffers as
+// C1 size + bytes.
+struct FfiArg {
+    enum Kind : uint8_t { Int = 0x04, Buffer = 0x81, Out = 0xC1 } kind = Int;
+    int32_t value = 0;
+    Bytes bytes;
+};
+FfiArg FfiInt(int32_t v);
+FfiArg FfiString(const std::string& s);
+FfiArg FfiBytes(const Bytes& b);
+FfiArg FfiOut(uint16_t size);
+Bytes FfiCall(const std::string& function, const std::vector<FfiArg>& args);  // the whole "ffi" call body
+bool FfiResult(const Bytes& answer, int32_t& result);
+
 }  // namespace ll::glyphix

@@ -76,6 +76,7 @@ struct State {
     std::unique_ptr<Companion> companion;
     std::unique_ptr<WatchApps> watchApps;
     bool watchAppsOn = true;  // keep the watch system's own link (its mini apps)
+    std::string googleMapsKey;  // the user's own Map Tiles API key; empty: OpenStreetMap / Esri tiles
     std::atomic<bool> healthConnect{false};  // write to Health Connect after every sync
     double hcChecked = -10;
     std::string dataFolder, dataFolderNote;
@@ -156,6 +157,7 @@ void LoadSettings() {
     g.weatherHere = j.value("weatherHere", false);
     g.forwardNotifications = j.value("forwardNotifications", false);
     g.watchAppsOn = j.value("watchApps", true);
+    g.googleMapsKey = j.value("googleMapsKey", "");
     g.cities.clear();
     for (auto& c : j.value("worldClock", nlohmann::json::array()))
         g.cities.push_back({c.value("name", ""), c.value("offset", 0), c.value("riseH", 7), c.value("riseM", 0),
@@ -205,7 +207,7 @@ void SaveSettings() {
 
 void SaveSettingsFile() {
     nlohmann::json j = {{"watch", g.lastAddress}, {"watchName", g.lastName}, {"assistant", g.aiEdit.ToJson()},
-                        {"healthConnect", g.healthConnect.load()}, {"weatherCity", g.weatherCity}, {"weatherHere", g.weatherHere}, {"forwardNotifications", g.forwardNotifications}, {"watchApps", g.watchAppsOn},
+                        {"healthConnect", g.healthConnect.load()}, {"weatherCity", g.weatherCity}, {"weatherHere", g.weatherHere}, {"forwardNotifications", g.forwardNotifications}, {"watchApps", g.watchAppsOn}, {"googleMapsKey", g.googleMapsKey},
                         {"monitor", {{"managed", g.mon.managed}, {"hr", g.mon.hr.monitoring},
                                      {"hrHighAlert", g.mon.hr.highAlert}, {"hrLowAlert", g.mon.hr.lowAlert},
                                      {"hrHigh", g.mon.hr.high}, {"hrLow", g.mon.hr.low}, {"spo2", g.mon.spo2},
@@ -698,8 +700,19 @@ void DrawNotifications() {
         if (g.watchAppsOn && !g.lastAddress.empty()) platform::GlyphixOpen(g.lastAddress);
         if (!g.watchAppsOn) platform::GlyphixClose();
     }
-    if (g.watchAppsOn)
+    if (g.watchAppsOn) {
         ImGui::TextDisabled("%s", g.watchApps && g.watchApps->Up() ? T("Watch apps: connected") : T("Watch apps: connecting..."));
+        ImGui::Spacing();
+        ImGui::TextUnformatted(T("Map app tiles"));
+        ImGui::TextDisabled("%s", T("Without a key the watch's map shows OpenStreetMap (map) and Esri World Imagery (satellite). "
+                                    "With your own Google Maps Platform key (Map Tiles API enabled) it shows Google's maps."));
+        std::string key = g.googleMapsKey;
+        if (TextField("##gmapskey", T("Google Maps key (optional)"), key, 1) && key != g.googleMapsKey) {
+            g.googleMapsKey = key;
+            if (g.watchApps) g.watchApps->SetGoogleMapsKey(key);
+            SaveSettings();
+        }
+    }
 }
 
 void DrawMore(bool connected) {
@@ -1630,6 +1643,7 @@ void AppInit() {
     g.watchApps = std::make_unique<WatchApps>([](const std::string& s) { Log(s); });
     g.companion->SetAssistant(g.aiEdit);
     if (g.watchApps) g.watchApps->SetAssistant(g.aiEdit);
+    if (g.watchApps) g.watchApps->SetGoogleMapsKey(g.googleMapsKey);
     g.companion->SetWeatherCity(g.weatherCity, platform::Language());
     g.companion->SetWeatherHere(g.weatherHere && platform::LocationGranted());
     platform::ForwardNotifications(g.forwardNotifications);
