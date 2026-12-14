@@ -89,8 +89,13 @@ struct State {
     assistant::Config aiEdit;  // the Assistant tab edits a copy; Save applies it
     std::string weatherCity;   // empty: no weather (unless weatherHere)
     bool weatherHere = false;  // weather for where the phone is
-    // how often the watch measures by itself; -1: as the watch has it (not set from LunaLink)
-    int hrMinutes = -1, spo2Minutes = -1, stressOn = -1;
+    // the watch's measuring and alerts; set from LunaLink only once "managed" is on
+    struct Monitor {
+        bool managed = false;
+        monitor::HeartRate hr;
+        bool spo2 = true, spo2Alert = false, stress = true, noise = true;
+        int spo2Low = 85;
+    } mon;
     std::string aiQuestion;
     bool mediaAccess = false, mediaSupported = false;
     double mediaAccessChecked = -10;
@@ -121,9 +126,19 @@ void LoadSettings() {
     g.lastName = j.value("watchName", "");
     g.weatherCity = j.value("weatherCity", "");
     g.weatherHere = j.value("weatherHere", false);
-    g.hrMinutes = j.value("hrMinutes", -1);
-    g.spo2Minutes = j.value("spo2Minutes", -1);
-    g.stressOn = j.value("stressOn", -1);
+    if (auto m = j.value("monitor", nlohmann::json()); m.is_object()) {
+        g.mon.managed = m.value("managed", false);
+        g.mon.hr.monitoring = m.value("hr", true);
+        g.mon.hr.highAlert = m.value("hrHighAlert", false);
+        g.mon.hr.lowAlert = m.value("hrLowAlert", false);
+        g.mon.hr.high = m.value("hrHigh", 140);
+        g.mon.hr.low = m.value("hrLow", 50);
+        g.mon.spo2 = m.value("spo2", true);
+        g.mon.spo2Alert = m.value("spo2Alert", false);
+        g.mon.spo2Low = m.value("spo2Low", 85);
+        g.mon.stress = m.value("stress", true);
+        g.mon.noise = m.value("noise", true);
+    }
     nlohmann::json aj = j.value("assistant", nlohmann::json::object());
     g.aiEdit = assistant::Config::FromJson(aj);
     if (!aj.contains("speechLanguage")) g.aiEdit.speechLanguage = platform::Language();
@@ -140,7 +155,11 @@ void SaveSettings() {
 void SaveSettingsFile() {
     nlohmann::json j = {{"watch", g.lastAddress}, {"watchName", g.lastName}, {"assistant", g.aiEdit.ToJson()},
                         {"healthConnect", g.healthConnect.load()}, {"weatherCity", g.weatherCity}, {"weatherHere", g.weatherHere},
-                        {"hrMinutes", g.hrMinutes}, {"spo2Minutes", g.spo2Minutes}, {"stressOn", g.stressOn}};
+                        {"monitor", {{"managed", g.mon.managed}, {"hr", g.mon.hr.monitoring},
+                                     {"hrHighAlert", g.mon.hr.highAlert}, {"hrLowAlert", g.mon.hr.lowAlert},
+                                     {"hrHigh", g.mon.hr.high}, {"hrLow", g.mon.hr.low}, {"spo2", g.mon.spo2},
+                                     {"spo2Alert", g.mon.spo2Alert}, {"spo2Low", g.mon.spo2Low},
+                                     {"stress", g.mon.stress}, {"noise", g.mon.noise}}}};
     std::ofstream(SettingsPath()) << j.dump(2);
 }
 
@@ -229,7 +248,7 @@ void WriteHealthConnect(const std::string& date) {
 }
 
 // Everything a fresh connection needs: battery and firmware, the clock, faces, health data.
-void ApplyMonitor(WatchSession& s, int hr, int spo2, int stress);
+void ApplyMonitor(WatchSession& s, const decltype(g.mon)& m);
 
 void PostSync() {
     g.session->Post(T("Syncing with the watch"), [](WatchSession& s) {
@@ -243,8 +262,7 @@ void PostSync() {
         } catch (const std::exception& e) {
             Log(std::string("time: ") + e.what());
         }
-        if (g.hrMinutes >= 0 || g.spo2Minutes >= 0 || g.stressOn >= 0)
-            ApplyMonitor(s, g.hrMinutes, g.spo2Minutes, g.stressOn);
+        if (g.mon.managed) ApplyMonitor(s, g.mon);
         s.ListFaces();
         auto days = std::make_shared<std::vector<std::string>>();
         s.SyncHealth([days](const health::Reply& r) {
@@ -557,58 +575,76 @@ bool Section(const char* title) {
     return ImGui::CollapsingHeader(title, ImGuiTreeNodeFlags_DefaultOpen);
 }
 
-// Sends the measuring settings chosen in LunaLink (on connecting and when they change).
-void ApplyMonitor(WatchSession& s, int hr, int spo2, int stress) {
-    auto send = [&](const char* what, const Bytes& cmd) {
+// Sends the measuring and alert settings chosen in LunaLink (on connecting and when they change).
+void ApplyMonitor(WatchSession& s, const decltype(g.mon)& m) {
+    auto send = [&](const std::string& what, const Bytes& cmd) {
         Bytes r;
         try {
             r = s.RequestV2(cmd);
         } catch (const std::exception& e) {
-            Log(std::string(what) + ": " + e.what());
+            Log(what + ": " + e.what());
             return;
         }
-        Log(std::string(what) + (monitor::Accepted(cmd, r) ? ": set" : ": the watch refused (" + Hex(r, 4) + ")"));
+        if (!monitor::Accepted(cmd, r)) Log(what + ": the watch refused (" + Hex(r, 4) + ")");
     };
-    if (hr >= 0) send(hr ? ("heart rate every " + std::to_string(hr) + " min").c_str() : "heart rate measuring off",
-                      monitor::HeartRate(hr));
-    if (spo2 >= 0) send(spo2 ? ("SpO2 every " + std::to_string(spo2) + " min").c_str() : "SpO2 measuring off",
-                        monitor::Spo2(spo2));
-    if (stress >= 0) send(stress ? "stress measuring on" : "stress measuring off", monitor::Stress(stress != 0));
+    send("heart rate settings", monitor::HeartRateCmd(m.hr));
+    send("SpO2 settings", monitor::Spo2(m.spo2, m.spo2Alert, m.spo2Low));
+    send("stress settings", monitor::Stress(m.stress));
+    send("noise settings", monitor::Noise(m.noise));
+    Log("measuring settings sent");
 }
 
-void PostMonitor(int hr, int spo2, int stress) {
-    g.session->Post(T("Measuring settings"), [hr, spo2, stress](WatchSession& s) { ApplyMonitor(s, hr, spo2, stress); });
+void PostMonitor() {
+    auto m = g.mon;
+    g.session->Post(T("Measuring settings"), [m](WatchSession& s) { ApplyMonitor(s, m); });
 }
 
 void DrawMonitor(bool connected) {
     ImGui::SeparatorText(T("Measuring on the watch"));
-    ImGui::TextWrapped("%s", T("How often the watch measures by itself. More often uses more battery."));
-    auto combo = [&](const char* label, int& value, std::initializer_list<int> minutes, int which) {
-        std::string cur = value < 0 ? T("As on the watch") : value == 0 ? T("Off") : std::to_string(value) + " min";
-        ImGui::TextUnformatted(label);
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::BeginCombo((std::string("##") + label).c_str(), cur.c_str())) {
-            for (int m : minutes) {
-                std::string name = m == 0 ? T("Off") : (std::string(T("Every")) + " " + std::to_string(m) + " min");
-                if (ImGui::Selectable(name.c_str(), m == value) && m != value) {
-                    value = m;
-                    SaveSettings();
-                    if (connected) PostMonitor(which == 0 ? m : -1, which == 1 ? m : -1, -1);
-                }
-            }
-            ImGui::EndCombo();
+    if (!g.mon.managed) {
+        ImGui::TextWrapped("%s", T("Heart rate, SpO2, stress and noise measuring and their alerts, as in realme Link. Until you change them here, the watch keeps its own settings."));
+        ImGui::BeginDisabled(!connected);
+        if (WideButton(T("Set them from LunaLink"))) {
+            g.mon.managed = true;
+            SaveSettings();
+            PostMonitor();
         }
-    };
-    ImGui::BeginDisabled(!connected);
-    combo(T("Heart rate"), g.hrMinutes, {10, 20, 30, 0}, 0);
-    combo(T("Blood oxygen (SpO2)"), g.spo2Minutes, {30, 60, 120, 0}, 1);
-    bool stress = g.stressOn == 1;
-    if (ImGui::Checkbox(T("Measure stress all day"), &stress)) {
-        g.stressOn = stress ? 1 : 0;
-        SaveSettings();
-        PostMonitor(-1, -1, g.stressOn);
+        ImGui::EndDisabled();
+        return;
     }
+    bool changed = false;
+    ImGui::BeginDisabled(!connected);
+    changed |= ImGui::Checkbox(T("Monitor heart rate all day"), &g.mon.hr.monitoring);
+    changed |= ImGui::Checkbox(T("Alert on a high heart rate"), &g.mon.hr.highAlert);
+    if (g.mon.hr.highAlert) {
+        ImGui::SetNextItemWidth(-1);
+        changed |= ImGui::SliderInt("##high", &g.mon.hr.high, 100, 200, T("above %d bpm"));
+    }
+    changed |= ImGui::Checkbox(T("Alert on a low heart rate"), &g.mon.hr.lowAlert);
+    if (g.mon.hr.lowAlert) {
+        ImGui::SetNextItemWidth(-1);
+        changed |= ImGui::SliderInt("##low", &g.mon.hr.low, 30, 70, T("below %d bpm"));
+    }
+    changed |= ImGui::Checkbox(T("Measure SpO2 all day"), &g.mon.spo2);
+    if (g.mon.spo2) {
+        changed |= ImGui::Checkbox(T("Alert on low SpO2"), &g.mon.spo2Alert);
+        if (g.mon.spo2Alert) {
+            ImGui::SetNextItemWidth(-1);
+            changed |= ImGui::SliderInt("##spo2", &g.mon.spo2Low, 80, 95, T("below %d %%"));
+        }
+    }
+    changed |= ImGui::Checkbox(T("Measure stress all day"), &g.mon.stress);
+    changed |= ImGui::Checkbox(T("Measure noise"), &g.mon.noise);
     ImGui::EndDisabled();
+    // sliders send when let go, switches at once
+    bool sliding = ImGui::IsAnyItemActive() && ImGui::IsMouseDown(0);
+    static bool pending = false;
+    if (changed) pending = true;
+    if (pending && !sliding) {
+        pending = false;
+        SaveSettings();
+        PostMonitor();
+    }
 }
 
 void DrawHealth() {

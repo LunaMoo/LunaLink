@@ -1,32 +1,30 @@
 #include "monitor.h"
 
-#include <cstdlib>
+#include <algorithm>
 
 namespace ll::monitor {
 
 namespace {
-int Nearest(int v, std::initializer_list<int> options) {
-    int best = *options.begin();
-    for (int o : options)
-        if (std::abs(o - v) < std::abs(best - v)) best = o;
-    return best;
-}
+uint8_t OnOff(bool on) { return on ? 0x55 : 0xAA; }
 }  // namespace
 
-Bytes HeartRate(int minutes) {
-    if (minutes <= 0) return {0x03, 0x25, 0xAA, 0x01, 0x00, 0x00, 0x17, 0x3B, 0x00};
-    return {0x03, 0x25, 0x88, 0x01, 0x00, 0x00, 0x17, 0x3B, uint8_t(Nearest(minutes, {10, 20, 30}))};
+Bytes HeartRateCmd(const HeartRate& h) {
+    return {0x03, 0x63, OnOff(h.monitoring), 0x01, OnOff(h.highAlert), OnOff(h.lowAlert),
+            uint8_t(std::clamp(h.high, 60, 220)), uint8_t(std::clamp(h.low, 30, 100)), 0x00, 0x00, 0x17, 0x3B};
 }
 
-Bytes Spo2(int minutes) {
-    if (minutes <= 0) return {0x03, 0x44, 0xAA, 0x00, 0x00, 0x17, 0x3B, 0x55, 0xFF, 0x01, 0x00};
-    return {0x03, 0x44, 0x55, 0x00, 0x00, 0x17, 0x3B, 0x55, 0xFF, 0x01, uint8_t(Nearest(minutes, {30, 60, 120}))};
+Bytes Spo2(bool on, bool lowAlert, int lowValue) {
+    return {0x03, 0x44, OnOff(on), 0x00, 0x00, 0x17, 0x3B, OnOff(lowAlert), uint8_t(std::clamp(lowValue, 70, 99)), 0x01};
 }
 
 Bytes Stress(bool on) {
-    Bytes b = {0x03, 0x45, uint8_t(on ? 0x55 : 0xAA), 0x00, 0x00, 0x17, 0x3B};
+    Bytes b = {0x03, 0x45, OnOff(on), 0x00, 0x00, 0x17, 0x3B};
     b.resize(2 + 13, 0);
     return b;
+}
+
+Bytes Noise(bool on) {
+    return {0x03, 0xE5, OnOff(on), 0x09, 0x00, 0x12, 0x00, 0xAA, 0x5A, 0x00, 0x3E, 0x1E};
 }
 
 bool Accepted(const Bytes& command, const Bytes& reply) {

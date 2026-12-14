@@ -1,25 +1,31 @@
-// How often the watch measures by itself (its own "measure now" is on the watch).
+// The watch's own measuring and its health alerts (the watch has "measure now" itself).
 //
-//   03 25 mode | has time range | start h | start m | end h | end m | interval min
-//          heart rate; realme Link sends mode 0x88 (automatic), all day, interval 0 (the watch's default).
-//          IDO's model: interval 10, 20 or 30 minutes for automatic measuring. 0xAA: off.
-//   03 44 on | start h | start m | end h | end m | low alert | low value | notify [| interval min]
-//          all-day SpO2; realme Link: 55 00 00 17 3B 55 FF 01 (on 0x55, off 0xAA). IDO's model adds an
-//          interval (30, 60 or 120 minutes) as the ninth field.
-//   03 45 on | start h | start m | end h | end m | ... (13 bytes)
-//          stress; realme Link: 55 00 00 17 3B and zeros when on all day.
+// What realme Link sends (Realme Watch S5, logs of 2026-12-09..14; 0x55 = on, 0xAA = off):
+//   03 63 monitoring | notify 01 | high alert | low alert | high bpm | low bpm | 00 00 17 3B (all day)
+//          heart rate (IDO's "smart heart rate" model). Changing realme Link's switches gave
+//          AA 01 55 55 64 28 -> AA 01 AA 55 8C 28 -> AA 01 AA AA 8C 32 -> 55 01 AA AA 8C 32.
+//          The S5 gets no measuring interval: realme Link never sends 03 25 to it.
+//   03 44 on | 00 00 17 3B | low alert | low value | notify 01
+//          all-day SpO2: 55 00 00 17 3B 55 FF 01 (on), AA 00 00 17 3B AA 55 01 (off, alert off, 85 %)
+//   03 45 on | start h m | end h m | reminder | days | reminder interval | 00 | 50 | 00 | 01 | 50
+//          stress: 55 00 00 17 3B and zeros (on all day), AA 09 00 12 00 AA FE 0F 00 50 00 01 50 (off)
+//   03 E5 on | 09 00 12 00 | reminder | dB limit | 00 | days | interval     noise
 //   The watch answers with the same two bytes and zeros.
-// From realme Link logs of a Realme Watch S5 (2026-12-09..13) and IDO's SDK documentation.
 #pragma once
 #include "bytes.h"
 
 namespace ll::monitor {
 
-// minutes: 0 off; otherwise 10, 20 or 30 (other values go to the nearest).
-Bytes HeartRate(int minutes);
-// minutes: 0 off; otherwise 30, 60 or 120.
-Bytes Spo2(int minutes);
+struct HeartRate {
+    bool monitoring = true;
+    bool highAlert = false, lowAlert = false;
+    int high = 140, low = 50;  // bpm
+};
+
+Bytes HeartRateCmd(const HeartRate& h);
+Bytes Spo2(bool on, bool lowAlert = false, int lowValue = 85);
 Bytes Stress(bool on);
+Bytes Noise(bool on);
 // The watch's answer says it took the setting.
 bool Accepted(const Bytes& command, const Bytes& reply);
 

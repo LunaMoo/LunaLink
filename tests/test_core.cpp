@@ -667,11 +667,15 @@ static void TestWeather() {
 }
 
 static void TestMonitor() {
-    // realme Link's all-day settings, with the interval byte where IDO documents it
-    CHECK(monitor::HeartRate(30) == FromHex("03 25 88 01 00 00 17 3B 1E"));
-    CHECK(monitor::HeartRate(12) == FromHex("03 25 88 01 00 00 17 3B 0A"));
-    CHECK(monitor::Spo2(60) == FromHex("03 44 55 00 00 17 3B 55 FF 01 3C"));
+    // realme Link's frames from the 2026-12-14 log
+    monitor::HeartRate h;
+    h.monitoring = false; h.highAlert = true; h.lowAlert = true; h.high = 100; h.low = 40;
+    CHECK(monitor::HeartRateCmd(h) == FromHex("03 63 AA 01 55 55 64 28 00 00 17 3B"));
+    h.monitoring = true; h.highAlert = false; h.lowAlert = false; h.high = 140; h.low = 50;
+    CHECK(monitor::HeartRateCmd(h) == FromHex("03 63 55 01 AA AA 8C 32 00 00 17 3B"));
+    CHECK(monitor::Spo2(false, false, 85) == FromHex("03 44 AA 00 00 17 3B AA 55 01"));
     CHECK(monitor::Stress(true) == FromHex("03 45 55 00 00 17 3B 00 00 00 00 00 00 00 00"));
+    CHECK(monitor::Noise(true) == FromHex("03 E5 55 09 00 12 00 AA 5A 00 3E 1E"));
     CHECK(monitor::Accepted(FromHex("03 45 55"), FromHex("03 45 00 00 00")));
     CHECK(!monitor::Accepted(FromHex("03 45 55"), FromHex("03 45 01 00 00")));
 }
