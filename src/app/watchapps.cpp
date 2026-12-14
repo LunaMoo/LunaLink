@@ -285,7 +285,13 @@ void WatchApps::Fetch(const json& p) {
         auto res = platform::Http(r);
         status = res.status;
         body.assign(res.body.begin(), res.body.end());
-        type = "text/plain";
+        size_t b = body.find_first_not_of(" \r\n\t");
+        type = b != std::string::npos && (body[b] == '{' || body[b] == '[') ? "application/json; charset=UTF-8" : "text/plain";
+        // the address without its query (keys travel there), what came back, and how big it is
+        std::string where = url.substr(0, url.find('?'));
+        log_("watch app fetch: " + std::string(r.get ? "GET " : "POST ") + where + " -> " + std::to_string(status) + ", " +
+             std::to_string(body.size()) + " bytes" +
+             (body.size() > 19000 ? " (more than the watch takes in one message: it may not arrive)" : ""));
     }
     Message("gx.fetch", task, "fetch.topic", task, [&] {
         Bytes b = glyphix::FetchResult(status, type, body);
