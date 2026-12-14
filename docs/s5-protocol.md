@@ -197,3 +197,15 @@ Outer manifest.json:
   "versionName": "1.0.0"
 }
 ```
+
+## Writing our own watch apps
+
+The official toolchain is public: `npm i -g glyphix-cli` (gx 0.11, MIT; Linux / Windows / macOS builds). It
+creates projects (`gx new`), compiles `.ux` pages (quick-app style `<template>` / `<style>` / `<script>`) and
+`manifest.json` into the bundle described above (`gx build -d generic-watch-466x466`), and has an emulator
+(`gx emulate`). It needs `pngquant` for images. `gx` writes `bundle.pkg` with file data aligned to 32 bytes;
+the store's packages are not aligned; both read the same.
+
+`gx` stops at the bundle; the outer `.app` with `icon.bin` (108 × 108 RAW picture, big-endian RGB565 then
+4-bit alpha) is made by `tools/make-app.py`. LunaLink installs the result (Watch > Apps on the watch).
+Example: `watch-apps/hello`.
