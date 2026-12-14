@@ -21,6 +21,7 @@ jclass g_net = nullptr;
 jclass g_hc = nullptr;
 jclass g_storage = nullptr;
 jclass g_speech = nullptr;
+jclass g_where = nullptr;
 std::atomic<bool> g_connected{false};
 std::atomic<bool> g_ready{false};  // Init done: callbacks may run
 std::atomic<int> g_mtu{23};
@@ -103,6 +104,7 @@ void Init(const Callbacks& cb) {
     g_hc = find("org/lunamoo/lunalink/HealthConnect");
     g_storage = find("org/lunamoo/lunalink/Storage");
     g_speech = find("org/lunamoo/lunalink/Speech");
+    g_where = find("org/lunamoo/lunalink/Where");
     g_ready = true;
 }
 
@@ -172,6 +174,36 @@ void Speak(const std::string& text, const std::string& lang) {
     env->DeleteLocalRef(t);
     env->DeleteLocalRef(l);
 }
+bool LocationSupported() { return g_where != nullptr; }
+bool LocationGranted() { return StaticBool(g_where, "granted"); }
+void AskLocation() { CallVoid(g_where, "ask", "()V"); }
+bool CurrentLocation(double& lat, double& lon, std::string& place) {
+    JNIEnv* env = Env();
+    if (!env || !g_where) return false;
+    jmethodID m = env->GetStaticMethodID(g_where, "current", "()Ljava/lang/String;");
+    if (!m) {
+        env->ExceptionClear();
+        return false;
+    }
+    auto s = static_cast<jstring>(env->CallStaticObjectMethod(g_where, m));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return false;
+    }
+    std::string r = Str(env, s);
+    if (s) env->DeleteLocalRef(s);
+    size_t a = r.find(';'), b = a == std::string::npos ? a : r.find(';', a + 1);
+    if (b == std::string::npos) return false;
+    try {
+        lat = std::stod(r.substr(0, a));
+        lon = std::stod(r.substr(a + 1, b - a - 1));
+    } catch (...) {
+        return false;
+    }
+    place = r.substr(b + 1);
+    return true;
+}
+
 void HoldMedia(bool on) {
     JNIEnv* env = Env();
     if (!env || !g_speech) return;

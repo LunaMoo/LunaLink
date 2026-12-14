@@ -56,6 +56,7 @@ public class LunaLinkActivity extends SDLActivity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
         if (requestCode == REQ_BLUETOOTH) Ble.onPermissionResult();
+        if (requestCode == Where.REQ_LOCATION && nativeReady) Ble.nativeOnLog(Where.granted() ? "location allowed" : "location not allowed");
     }
 
     /** Called from native code: the system picker; the chosen file comes back through nativeOnFile. */

@@ -79,6 +79,12 @@ void Speak(const std::string& text, const std::string& lang);
 // While the watch's assistant runs, take the phone's media keys so the watch cannot start the music app.
 void HoldMedia(bool on);
 
+// The phone's rough location, for the weather. CurrentLocation blocks (up to ~15 s); place may be empty.
+bool LocationSupported();
+bool LocationGranted();
+void AskLocation();
+bool CurrentLocation(double& lat, double& lon, std::string& place);
+
 // Blocking HTTPS for the assistant, from any thread but the UI's.
 assistant::HttpResponse Http(const assistant::HttpRequest& r);
 

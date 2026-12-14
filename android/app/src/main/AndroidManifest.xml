@@ -13,6 +13,8 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- the assistant talks to Gemini / OpenAI / Claude -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- weather for where the phone is (city level), only when chosen on the Watch tab -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- the assistant's spoken answers go to the watch's speaker over the Bluetooth call link -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Health Connect (Android 14+): LunaLink writes the watch's data there for Fit and other health apps -->

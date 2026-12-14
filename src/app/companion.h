@@ -46,6 +46,8 @@ public:
     // Weather for the watch and the assistant; empty city turns it off. Fetched now and every 30 minutes.
     void SetWeatherCity(const std::string& city, const std::string& language);
     void RefreshWeather();
+    // Weather for where the phone is (falls back to the city when the location is unknown).
+    void SetWeatherHere(bool here);
     std::optional<weather::Weather> CurrentWeather() const;
     std::string WeatherStatus() const;
 
@@ -110,7 +112,7 @@ private:
     double lat_ = 0, lon_ = 0;
     std::optional<weather::Weather> weather_;
     std::string weatherStatus_;
-    bool weatherWanted_ = false;
+    bool weatherWanted_ = false, weatherHere_ = false;
     std::condition_variable weatherCv_;
 
     std::thread loop_, ai_, partial_, weatherThread_;

@@ -136,6 +136,18 @@ void Companion::SetWeatherCity(const std::string& city, const std::string& langu
     weatherCv_.notify_all();
 }
 
+void Companion::SetWeatherHere(bool here) {
+    {
+        std::lock_guard<std::mutex> l(m_);
+        if (here == weatherHere_) return;
+        weatherHere_ = here;
+        weather_.reset();
+        weatherStatus_.clear();
+        weatherWanted_ = true;
+    }
+    weatherCv_.notify_all();
+}
+
 void Companion::RefreshWeather() {
     {
         std::lock_guard<std::mutex> l(m_);
@@ -158,6 +170,7 @@ void Companion::WeatherLoop() {
     for (;;) {
         std::string city, lang, placeFor;
         double lat, lon;
+        bool here;
         {
             std::unique_lock<std::mutex> l(m_);
             weatherCv_.wait_for(l, std::chrono::minutes(30), [&] { return quit_ || weatherWanted_; });
@@ -168,10 +181,26 @@ void Companion::WeatherLoop() {
             placeFor = placeFor_;
             lat = lat_;
             lon = lon_;
+            here = weatherHere_;
         }
-        if (city.empty()) continue;
         std::string place, error;
-        if (placeFor != city + "|" + lang) {  // look the place up once
+        bool located = false;
+        if (here) {
+            located = platform::CurrentLocation(lat, lon, place);
+            if (located) {
+                char b[48];
+                std::snprintf(b, sizeof b, "%.2f, %.2f", lat, lon);
+                std::lock_guard<std::mutex> l(m_);
+                place_ = !place.empty() ? place : !city.empty() ? city : b;
+                placeFor_.clear();  // the city is looked up again if the location goes away
+            } else if (city.empty()) {
+                std::lock_guard<std::mutex> l(m_);
+                weatherStatus_ = T("The phone's location is unknown (is location turned on?).");
+                continue;
+            }
+        }
+        if (!located && city.empty()) continue;
+        if (!located && placeFor != city + "|" + lang) {  // look the place up once
             auto r = platform::Http(weather::GeocodeRequest(city, lang));
             if (r.status != 200 || !weather::ParseGeocode(r.body, lat, lon, place)) {
                 std::string msg = r.status == 200 ? T("City not found.") : T("No connection to the weather service.");

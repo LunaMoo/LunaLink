@@ -41,6 +41,10 @@ void MediaCommand(int, int) {}
 void EditText(int, const std::string&, const std::string&, int, const std::string&, const std::string&) {}
 void Speak(const std::string&, const std::string&) {}
 void HoldMedia(bool) {}
+bool LocationSupported() { return false; }
+bool LocationGranted() { return false; }
+void AskLocation() {}
+bool CurrentLocation(double&, double&, std::string&) { return false; }
 std::string DataFolder() { return ""; }
 void PickDataFolder() {}
 void SyncDataFolder() {}

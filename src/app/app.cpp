@@ -87,7 +87,8 @@ struct State {
     std::string bigPreview;      // face shown large
     std::string confirmForget;   // library face waiting for "Delete from the phone?"
     assistant::Config aiEdit;  // the Assistant tab edits a copy; Save applies it
-    std::string weatherCity;   // empty: no weather
+    std::string weatherCity;   // empty: no weather (unless weatherHere)
+    bool weatherHere = false;  // weather for where the phone is
     // how often the watch measures by itself; -1: as the watch has it (not set from LunaLink)
     int hrMinutes = -1, spo2Minutes = -1, stressOn = -1;
     std::string aiQuestion;
@@ -119,6 +120,7 @@ void LoadSettings() {
     g.healthConnect = j.value("healthConnect", false);
     g.lastName = j.value("watchName", "");
     g.weatherCity = j.value("weatherCity", "");
+    g.weatherHere = j.value("weatherHere", false);
     g.hrMinutes = j.value("hrMinutes", -1);
     g.spo2Minutes = j.value("spo2Minutes", -1);
     g.stressOn = j.value("stressOn", -1);
@@ -137,7 +139,7 @@ void SaveSettings() {
 
 void SaveSettingsFile() {
     nlohmann::json j = {{"watch", g.lastAddress}, {"watchName", g.lastName}, {"assistant", g.aiEdit.ToJson()},
-                        {"healthConnect", g.healthConnect.load()}, {"weatherCity", g.weatherCity},
+                        {"healthConnect", g.healthConnect.load()}, {"weatherCity", g.weatherCity}, {"weatherHere", g.weatherHere},
                         {"hrMinutes", g.hrMinutes}, {"spo2Minutes", g.spo2Minutes}, {"stressOn", g.stressOn}};
     std::ofstream(SettingsPath()) << j.dump(2);
 }
@@ -347,6 +349,30 @@ bool TextField(const char* id, const char* title, std::string& value, int kind =
 void DrawWeather() {
     ImGui::SeparatorText(T("Weather"));
     ImGui::TextWrapped("%s", T("Your city's forecast (Open-Meteo, free) goes to the watch's weather screen and to the assistant."));
+    if (platform::LocationSupported()) {
+        bool here = g.weatherHere;
+        if (ImGui::Checkbox(T("Use the phone's location"), &here)) {
+            g.weatherHere = here;
+            SaveSettings();
+            if (here && !platform::LocationGranted()) platform::AskLocation();
+            g.companion->SetWeatherHere(here && platform::LocationGranted());
+        }
+        if (g.weatherHere) {
+            static double checked = -10;
+            static bool granted = false;
+            if (ImGui::GetTime() - checked > 2) {
+                checked = ImGui::GetTime();
+                bool now = platform::LocationGranted();
+                if (now && !granted) g.companion->SetWeatherHere(true);  // allowed in the meantime
+                granted = now;
+            }
+            if (!granted) {
+                ImGui::TextDisabled("%s", T("LunaLink needs permission to use the location."));
+                if (WideButton(T("Allow location"))) platform::AskLocation();
+            }
+        }
+        ImGui::TextDisabled("%s", g.weatherHere ? T("City (when the location is unknown):") : T("City:"));
+    }
     std::string city = g.weatherCity;
     bool changed = TextField("##city", T("City"), city) && city != g.weatherCity;
     if (changed) g.weatherCity = city;
@@ -355,7 +381,7 @@ void DrawWeather() {
         SaveSettings();
         g.companion->SetWeatherCity(g.weatherCity, platform::Language());
     }
-    if (g.weatherCity.empty()) ImGui::TextDisabled("%s", T("Type a city to turn weather on."));
+    if (g.weatherCity.empty() && !g.weatherHere) ImGui::TextDisabled("%s", T("Type a city to turn weather on."));
     else {
         std::string st = g.companion->WeatherStatus();
         ImGui::TextDisabled("%s", st.empty() ? T("Fetching...") : st.c_str());
@@ -1082,6 +1108,7 @@ void AppInit() {
     g.companion = std::make_unique<Companion>(*g.session, platform::BleTransport(), [](const std::string& s) { Log(s); });
     g.companion->SetAssistant(g.aiEdit);
     g.companion->SetWeatherCity(g.weatherCity, platform::Language());
+    g.companion->SetWeatherHere(g.weatherHere && platform::LocationGranted());
     g.session->SetEventHandler([](const Incoming& in) {
         if (g.companion) g.companion->OnWatchEvent(in);
     });
