@@ -289,6 +289,19 @@ const State::Thumb* Thumbnail(const std::string& face) {
 }
 
 void InstallFile(const std::string& name, Bytes data) {
+    std::string package = extras::AppPackageName(data);
+    if (!package.empty()) {  // a mini app package (.app)
+        auto shared = std::make_shared<Bytes>(std::move(data));
+        g.session->Post(std::string(T("Installing")) + " " + package, [package, shared](WatchSession& s) {
+            s.InstallApp(package, *shared);
+            auto f = s.Request(extras::kCmdApps, extras::ListApps());
+            auto list = extras::ParseApps(f.payload);
+            std::lock_guard<std::mutex> l(g.m);
+            g.apps = list;
+            g.appsRead = true;
+        });
+        return;
+    }
     g.switchTo = Tab::Faces;
     auto shared = std::make_shared<Bytes>(std::move(data));
     g.session->Post(std::string(T("Installing")) + " " + FaceNameFromFile(name), [name, shared](WatchSession& s) {
@@ -856,6 +869,7 @@ void DrawMore(bool connected) {
             g.apps = apps;
             g.appsRead = true;
         });
+    if (WideButton(T("Install an app from a file (.app)"))) platform::PickFile();
     ImGui::EndDisabled();
     std::vector<extras::App> apps;
     bool read;

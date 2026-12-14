@@ -86,6 +86,8 @@ struct App {
 };
 Bytes ListApps();
 std::vector<App> ParseApps(const Bytes& reply);
+// A mini app package (.app: D9 C8 B2 A1, a file table of "/<package>/..." paths): its package name, or "".
+std::string AppPackageName(const Bytes& app);
 Bytes UninstallApp(const std::string& package);
 
 // A notification, v3 0x60: 01 01 00 01 | app id u16 | number u32 | title length u32 | text length u16 | 01 |

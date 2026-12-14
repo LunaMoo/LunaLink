@@ -96,6 +96,8 @@ public:
     void SendFile(const std::string& wireName, const Bytes& data, uint32_t originalSize, Comp comp);
     // Upload + switch to it. A face with the same name is deleted first (the watch would keep both).
     void InstallFace(const std::string& name, const Bytes& lz, uint32_t originalSize);
+    // A mini app package (.app), sent as realme Link sends store apps: as <package>.app.
+    void InstallApp(const std::string& package, const Bytes& app);
 
 private:
     bool WriteOrThrow(const Bytes& b, bool noResponse = false);

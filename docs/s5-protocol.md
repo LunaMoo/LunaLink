@@ -154,3 +154,11 @@ compressed.
 
 LunaLink fills the tiles from OpenStreetMap (map) and Esri World Imagery (satellite), or from Google's Map
 Tiles API with the user's own key.
+
+## Installing mini apps
+
+realme Link sends a store app over the IDO channel with the D1 file transfer, named `<package>.app`, without
+the D1 08 step: `D1 01 FF size u32 00 name`, `D1 05 1E`, data, then `D1 03 sum u32` + the MD5 as hex text,
+0-padded to 128 bytes. The package starts `D9 C8 B2 A1`, followed by a file table whose paths are
+`/<package>/manifest.json`, `/<package>/bundle.pkg`, `/<package>/icon.bin` and so on. Removing one:
+0x62 `02 02 len+1 01 00 00 00 package 0`.

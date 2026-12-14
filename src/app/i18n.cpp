@@ -104,6 +104,7 @@ const Table kPolish = {
     {"Watch apps: connected", "Aplikacje zegarka: połączono"},
     {"Watch apps: connecting...", "Aplikacje zegarka: łączenie..."},
     {"Map app tiles", "Kafelki aplikacji mapy"},
+    {"Install an app from a file (.app)", "Zainstaluj apkę z pliku (.app)"},
     {"Without a key the watch's map shows OpenStreetMap (map) and Esri World Imagery (satellite). With your own Google Maps Platform key (Map Tiles API enabled) it shows Google's maps.",
      "Bez klucza mapa na zegarku pokazuje OpenStreetMap (mapa) i Esri World Imagery (satelita). Z własnym kluczem Google Maps Platform (z włączonym Map Tiles API) pokazuje mapy Google."},
     {"Google Maps key (optional)", "Klucz Google Maps (opcjonalnie)"},

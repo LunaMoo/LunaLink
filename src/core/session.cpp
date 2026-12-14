@@ -289,6 +289,35 @@ void WatchSession::SendFile(const std::string& wireName, const Bytes& data, uint
     log_("transfer verified by the watch");
 }
 
+void WatchSession::InstallApp(const std::string& package, const Bytes& data) {
+    std::string wireName = package + ".app";
+    {
+        std::lock_guard<std::mutex> l(m_);
+        waiting_ = true;
+    }
+    log_("sending " + wireName + " (" + std::to_string(data.size()) + " bytes)");
+    WriteOrThrow(d1::Start(uint32_t(data.size()), Comp::None, wireName));
+    WaitD1(d1::kStart, 5000);
+    const uint8_t batch = 30;
+    WriteOrThrow(d1::Batch(batch));
+    WaitD1(d1::kBatch, 5000);
+    size_t chunk = size_t(std::max(20, t_.Mtu() - 3 - int(d1::kDataHeader)));
+    int inBatch = 0;
+    for (size_t off = 0; off < data.size();) {
+        size_t n = std::min(chunk, data.size() - off);
+        WriteOrThrow(d1::Data(data.data() + off, n), true);
+        off += n;
+        SetProgress(float(off) / float(data.size()));
+        if (++inBatch >= batch) {
+            inBatch = 0;
+            Wait([](const Incoming& i) { return !i.v3 && d1::IsReply(i.raw, d1::kData); }, 700);
+        }
+    }
+    WriteOrThrow(d1::End(d1::Sum32(data), d1::Md5Hex(data)));
+    WaitD1(d1::kEnd, 60000);
+    log_("installed " + package);
+}
+
 void WatchSession::InstallFace(const std::string& name, const Bytes& lz, uint32_t originalSize) {
     auto faces = ListFaces();
     if (std::find(faces.begin(), faces.end(), name) != faces.end()) {

@@ -1,3 +1,4 @@
+#include <cctype>
 #include "extras.h"
 
 #include <algorithm>
@@ -239,6 +240,18 @@ Bytes UninstallApp(const std::string& package) {
     p.insert(p.end(), package.begin(), package.end());
     p.push_back(0);
     return p;
+}
+
+std::string AppPackageName(const Bytes& app) {
+    if (app.size() < 40 || app[0] != 0xD9 || app[1] != 0xC8 || app[2] != 0xB2 || app[3] != 0xA1) return {};
+    size_t p = 0;
+    while (p < app.size() && p < 4096 && app[p] != '/') ++p;
+    if (p >= app.size() || p >= 4096) return {};
+    std::string name;
+    for (size_t i = p + 1; i < app.size() && app[i] != '/' && app[i] != 0 && name.size() < 128; ++i) name += char(app[i]);
+    for (char c : name)
+        if (!(std::isalnum(uint8_t(c)) || c == '.' || c == '-' || c == '_')) return {};
+    return name;
 }
 
 }  // namespace ll::extras

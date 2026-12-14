@@ -813,6 +813,26 @@ static void TestPgf() {
     CHECK(pgf::Decode(f, back, w, h) && w == 256 && h == 256 && back == img);
 }
 
+static void TestApps() {
+    CHECK(d1::Md5Hex({}) == "d41d8cd98f00b204e9800998ecf8427e");
+    std::string abc = "The quick brown fox jumps over the lazy dog";
+    CHECK(d1::Md5Hex(Bytes(abc.begin(), abc.end())) == "9e107d9d372bb6826bd81d3542a419d6");
+    Bytes end = d1::End(0x686881, "f37e0484faa7d412e27a91f7788fea7d");
+    CHECK(end.size() == 134 && end[2] == 0x81 && end[3] == 0x68 && end[4] == 0x68 && end[6] == 'f' && end[38] == 0);
+    // a made-up package header: magic, then the file table's paths
+    Bytes app = {0xD9, 0xC8, 0xB2, 0xA1, 0x20, 0, 0x0C, 0, 3, 0};
+    app.resize(32, 0);
+    std::string paths = std::string("/com.example.demo/bundle.pkg") + '\0' + "/com.example.demo/icon.bin";
+    app.insert(app.end(), paths.begin(), paths.end());
+    app.resize(80, 0);
+    CHECK(extras::AppPackageName(app) == "com.example.demo");
+    app[0] = 0;
+    CHECK(extras::AppPackageName(app).empty());
+    Bytes start = d1::Start(60837, Comp::None, "com.example.demo.app");
+    Bytes want = {0xD1, 0x01, 0xFF, 0xA5, 0xED, 0x00, 0x00, 0x00, 'c'};
+    CHECK(Bytes(start.begin(), start.begin() + 9) == want);
+}
+
 static void TestMaps() {
     // ffi calls as realme Link sends them (tile 1/0/0, made up)
     std::string path = "/data/files/com.xfaith.map/tiles/google_map/1/0/0/normal.png";
@@ -899,6 +919,7 @@ int main(int argc, char** argv) {
         {"TestGlyphix", TestGlyphix},
         {"TestPgf", TestPgf},
         {"TestMaps", TestMaps},
+        {"TestApps", TestApps},
     };
     for (auto& t : tests) {
         std::printf("%s\n", t.first);
