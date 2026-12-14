@@ -558,7 +558,8 @@ void DrawExtras(bool connected) {
     if (sw) {
         ImGui::TextUnformatted(T("Detect automatically:"));
         bool any = false;
-        for (int i = 0; i < extras::kActivitySwitches; ++i) any |= ImGui::Checkbox(T(extras::kActivityNames[i]), &(*sw)[i]);
+        // what realme Link offers for the S5 (cycling, swimming and rope keep the watch's values)
+        for (int i : {1, 0, 6, 5, 3, 4}) any |= ImGui::Checkbox(T(extras::kActivityNames[i]), &(*sw)[i]);
         if (any) {
             {
                 std::lock_guard<std::mutex> l(g.m);
