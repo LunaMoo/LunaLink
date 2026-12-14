@@ -4,6 +4,7 @@
 #include <unordered_map>
 
 #include "d1.h"
+#include "stb_image.h"
 
 namespace ll::pgf {
 
@@ -90,6 +91,15 @@ Bytes Encode(const uint8_t* rgba, int w, int h) {
         Append(b, data);
     }
     return b;
+}
+
+Bytes FromImage(const Bytes& img) {
+    int w = 0, h = 0, n = 0;
+    stbi_uc* px = img.empty() ? nullptr : stbi_load_from_memory(img.data(), int(img.size()), &w, &h, &n, 4);
+    if (!px) return {};
+    Bytes out = Encode(px, w, h);
+    stbi_image_free(px);
+    return out;
 }
 
 bool Decode(const Bytes& d, std::vector<uint8_t>& rgba, int& w, int& h) {

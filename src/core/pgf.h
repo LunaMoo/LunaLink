@@ -16,6 +16,8 @@ namespace ll::pgf {
 
 // RGBA in, at most 256 colours kept (more are reduced to the most used ones).
 Bytes Encode(const uint8_t* rgba, int width, int height);
+// A PNG or JPEG tile straight to PGF; empty when it cannot be read.
+Bytes FromImage(const Bytes& pngOrJpeg);
 // RGBA out; false when it is not such a picture.
 bool Decode(const Bytes& pgf, std::vector<uint8_t>& rgba, int& width, int& height);
 

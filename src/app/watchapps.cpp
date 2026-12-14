@@ -5,7 +5,6 @@
 
 #include "pgf.h"
 #include "platform.h"
-#include "stb_image.h"
 
 namespace ll {
 
@@ -369,17 +368,12 @@ bool WatchApps::SendTile(const maps::Request& r, const maps::Tile& t) {
     q.url = maps::TileUrl(r.tileType, t, key, session);
     q.headers.push_back({"User-Agent", "LunaLink/1.0 (+https://github.com/LunaMoo/LunaLink)"});
     auto img = platform::Http(q);
-    int w = 0, h = 0, n = 0;
-    stbi_uc* px = img.status == 200 && !img.body.empty()
-                      ? stbi_load_from_memory(img.body.data(), int(img.body.size()), &w, &h, &n, 4)
-                      : nullptr;
-    if (!px) {
+    Bytes file = img.status == 200 ? pgf::FromImage(img.body) : Bytes();
+    if (file.empty()) {
         log_("map: no tile " + std::to_string(t.z) + "/" + std::to_string(t.x) + "/" + std::to_string(t.y) + " (" +
              std::to_string(img.status) + ")");
         return false;
     }
-    Bytes file = pgf::Encode(px, w, h);
-    stbi_image_free(px);
     int32_t handle = -1;
     if (!Ffi("prefix_open", {glyphix::FfiString(maps::TileDir(r, t)), glyphix::FfiString(cache), glyphix::FfiInt(0x242)},
              handle) ||
