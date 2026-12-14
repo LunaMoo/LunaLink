@@ -106,6 +106,7 @@ const Table kPolish = {
     {"Map app tiles", "Kafelki aplikacji mapy"},
     {"Install an app from a file (.app)", "Zainstaluj aplikację z pliku (.app)"},
     {"Apps", "Aplikacje"},
+    {"Music control on the watch", "Sterowanie muzyką na zegarku"},
     {"Refresh##apps", "Odśwież##apps"},
     {"Look in the folder", "Sprawdź folder"},
     {"Looking...", "Szukam..."},

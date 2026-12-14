@@ -814,6 +814,11 @@ static void TestPgf() {
     CHECK(pgf::Decode(f, back, w, h) && w == 256 && h == 256 && back == img);
 }
 
+static void TestMusicControl() {
+    CHECK(music::Control(true) == Bytes({0x03, 0x2A, 0xAA, 0x55}));   // realme Link, 2026-12-13
+    CHECK(music::Control(false) == Bytes({0x03, 0x2A, 0x55, 0x55}));
+}
+
 static void TestApps() {
     CHECK(d1::Md5Hex({}) == "d41d8cd98f00b204e9800998ecf8427e");
     std::string abc = "The quick brown fox jumps over the lazy dog";
@@ -973,6 +978,7 @@ int main(int argc, char** argv) {
         {"TestPgf", TestPgf},
         {"TestMaps", TestMaps},
         {"TestApps", TestApps},
+        {"TestMusicControl", TestMusicControl},
         {"TestMiniApp", TestMiniApp},
     };
     for (auto& t : tests) {

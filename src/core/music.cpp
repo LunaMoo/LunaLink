@@ -30,6 +30,7 @@ Bytes InfoPayload(const NowPlaying& n) {
 }
 
 Bytes Switch(bool on) { return {0x06, 0x01, uint8_t(on ? 0 : 1), 0, 0, 0}; }
+Bytes Control(bool on) { return {0x03, 0x2A, uint8_t(on ? 0xAA : 0x55), 0x55}; }
 Bytes CameraReady(bool open) { return {0x06, 0x02, uint8_t(open ? 0 : 1), 0, 0, 0}; }
 
 std::optional<Event> ParseEvent(const Bytes& r) {

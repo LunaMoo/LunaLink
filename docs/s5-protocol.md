@@ -104,7 +104,7 @@ No notification itself was captured.
 | v3 `0x39` | contacts: (number, name) entries in packs |
 | v3 `0x62` | mini apps: `02 03` list, `02 02` delete by package name |
 | `06 04 00 00 00 00` | find watch (it rings) |
-| `03 26 AA/55` | find phone on/off; `03 2D AA/55` weather on/off; `03 2A` music on the watch |
+| `03 26 AA/55` | find phone on/off; `03 2D AA/55` weather on/off; `03 2A AA 55` / `55 55` music control on / off (built: sent on every connection) |
 | `07 40` | watch → phone "data changed"; the phone answers by reading again |
 
 ## Watch apps link (Glyphix; built: `src/core/glyphix.h`, `src/app/watchapps.cpp`)

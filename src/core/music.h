@@ -9,6 +9,9 @@
 //                   (the key is IDO's event number - 550; camera and calls share the message:
 //                   06 shutter, 07 burst, 08 / 09 volume up / down, 0A open camera, 0B close camera,
 //                   0C answer call, 0D reject call)
+//   phone -> watch  03 2A AA 55            music control on (the watch's player screen works; without it the
+//                   watch asks to turn music control on in the app), 03 2A 55 55 off; the watch answers 03 2A 00.
+//                   realme Link sends it on every connection and from its "music control" switch.
 //   phone -> watch  06 02 00 00 00 00      the phone's camera is ready (the watch shows its shutter),
 //                   06 02 01 ...           it closed
 //
@@ -34,6 +37,7 @@ struct NowPlaying {
 
 Bytes InfoPayload(const NowPlaying& n);
 Bytes Switch(bool on);        // 06 01 ...
+Bytes Control(bool on);       // 03 2A AA/55 55
 Bytes CameraReady(bool open);  // 06 02 ...
 
 enum class Key {

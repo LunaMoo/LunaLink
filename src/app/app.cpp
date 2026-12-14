@@ -33,6 +33,7 @@
 #include "imgui_stdlib.h"
 #include "iwf.h"
 #include "miniapp.h"
+#include "music.h"
 #include "texture.h"
 #include "platform.h"
 #include "session.h"
@@ -79,6 +80,7 @@ struct State {
     std::unique_ptr<Companion> companion;
     std::unique_ptr<WatchApps> watchApps;
     bool watchAppsOn = true;  // keep the watch system's own link (its mini apps)
+    bool musicControl = true;  // the watch's player screen (03 2A), as realme Link's "music control"
     std::string googleMapsKey;  // the user's own Map Tiles API key; empty: OpenStreetMap / Esri tiles
     std::atomic<bool> healthConnect{false};  // write to Health Connect after every sync
     double hcChecked = -10;
@@ -168,6 +170,7 @@ void LoadSettings() {
     g.weatherCity = j.value("weatherCity", "");
     g.weatherHere = j.value("weatherHere", false);
     g.forwardNotifications = j.value("forwardNotifications", false);
+    g.musicControl = j.value("musicControl", true);
     g.watchAppsOn = j.value("watchApps", true);
     g.googleMapsKey = j.value("googleMapsKey", "");
     g.cities.clear();
@@ -219,7 +222,7 @@ void SaveSettings() {
 
 void SaveSettingsFile() {
     nlohmann::json j = {{"watch", g.lastAddress}, {"watchName", g.lastName}, {"assistant", g.aiEdit.ToJson()},
-                        {"healthConnect", g.healthConnect.load()}, {"weatherCity", g.weatherCity}, {"weatherHere", g.weatherHere}, {"forwardNotifications", g.forwardNotifications}, {"watchApps", g.watchAppsOn}, {"googleMapsKey", g.googleMapsKey},
+                        {"healthConnect", g.healthConnect.load()}, {"weatherCity", g.weatherCity}, {"weatherHere", g.weatherHere}, {"forwardNotifications", g.forwardNotifications}, {"musicControl", g.musicControl}, {"watchApps", g.watchAppsOn}, {"googleMapsKey", g.googleMapsKey},
                         {"monitor", {{"managed", g.mon.managed}, {"hr", g.mon.hr.monitoring},
                                      {"hrHighAlert", g.mon.hr.highAlert}, {"hrLowAlert", g.mon.hr.lowAlert},
                                      {"hrHigh", g.mon.hr.high}, {"hrLow", g.mon.hr.low}, {"spo2", g.mon.spo2},
@@ -384,6 +387,15 @@ void WriteHealthConnect(const std::string& date) {
 // Everything a fresh connection needs: battery and firmware, the clock, faces, health data.
 void ApplyMonitor(WatchSession& s, const decltype(g.mon)& m);
 
+void SendMusicControl(WatchSession& s, bool on) {
+    try {
+        Bytes r = s.RequestV2(music::Control(on));
+        if (r.size() >= 3 && r[2] != 0) Log("music control: the watch refused (" + Hex(r, 4) + ")");
+    } catch (const std::exception& e) {
+        Log(std::string("music control: ") + e.what());
+    }
+}
+
 void PostSync() {
     g.session->Post(T("Syncing with the watch"), [](WatchSession& s) {
         try {
@@ -397,6 +409,7 @@ void PostSync() {
             Log(std::string("time: ") + e.what());
         }
         if (g.mon.managed) ApplyMonitor(s, g.mon);
+        SendMusicControl(s, g.musicControl);
         try {
             if (!g.contacts.empty()) s.Request(extras::kCmdContacts, extras::Contacts(g.contacts));
             if (g.repliesSet) {
@@ -948,6 +961,11 @@ void DrawWatch() {
             g.mediaAccessChecked = t;
         }
         ImGui::SeparatorText(T("Music"));
+        if (ImGui::Checkbox(T("Music control on the watch"), &g.musicControl)) {
+            SaveSettings();
+            bool on = g.musicControl;
+            g.session->Post(T("Music"), [on](WatchSession& s) { SendMusicControl(s, on); });
+        }
         if (!g.mediaSupported) {
             ImGui::TextWrapped("%s", T("The watch's music buttons control the phone's player. Showing the song on the watch needs the full build of LunaLink (notification access, which Play Protect blocks for apps installed from a file)."));
         } else if (!g.mediaAccess) {
