@@ -23,6 +23,7 @@ jclass g_storage = nullptr;
 jclass g_speech = nullptr;
 jclass g_where = nullptr;
 jclass g_finder = nullptr;
+jclass g_notify = nullptr;
 std::atomic<bool> g_connected{false};
 std::atomic<bool> g_ready{false};  // Init done: callbacks may run
 std::atomic<int> g_mtu{23};
@@ -107,6 +108,7 @@ void Init(const Callbacks& cb) {
     g_speech = find("org/lunamoo/lunalink/Speech");
     g_where = find("org/lunamoo/lunalink/Where");
     g_finder = find("org/lunamoo/lunalink/Finder");
+    g_notify = find("org/lunamoo/lunalink/Notify");
     g_ready = true;
 }
 
@@ -214,6 +216,13 @@ void RingPhone(bool on) {
     if (env->ExceptionCheck()) env->ExceptionClear();
 }
 bool PhoneRinging() { return StaticBool(g_finder, "ringing"); }
+void ForwardNotifications(bool on) {
+    JNIEnv* env = Env();
+    if (!env || !g_notify) return;
+    jmethodID m = env->GetStaticMethodID(g_notify, "setForward", "(Z)V");
+    if (m) env->CallStaticVoidMethod(g_notify, m, static_cast<jboolean>(on));
+    if (env->ExceptionCheck()) env->ExceptionClear();
+}
 void PickContact(int id) { CallVoid(g_activity, "pickContact", "(I)V", jint(id)); }
 
 void HoldMedia(bool on) {
@@ -341,6 +350,12 @@ JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_Ble_nativeOnNotify(JNIEnv* env,
 
 JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_Ble_nativeOnLog(JNIEnv* env, jclass, jstring text) {
     if (g_cb.onLog) g_cb.onLog(Str(env, text));
+}
+
+JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_Notify_nativeOnNotification(JNIEnv* env, jclass, jstring pkg,
+                                                                             jstring app, jstring title, jstring text) {
+    using namespace ll::platform;
+    if (g_ready && g_cb.onNotification) g_cb.onNotification(Str(env, pkg), Str(env, app), Str(env, title), Str(env, text));
 }
 
 JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_Media_nativeOnMedia(JNIEnv* env, jclass, jint state, jint pos, jint dur,

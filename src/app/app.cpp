@@ -113,6 +113,8 @@ struct State {
         {"Na spotkaniu. Odezw\xC4\x99 si\xC4\x99 p\xC3\xB3\xC5\xBAniej.", "W drodze. Zaraz b\xC4\x99" "d\xC4\x99.",
          "Oddzwoni\xC4\x99 p\xC3\xB3\xC5\xBAniej."}};
     bool repliesSet = false;
+    bool forwardNotifications = false;
+    std::atomic<uint32_t> notificationNumber{1};
     std::vector<extras::Reminder> reminders;
     std::vector<extras::App> apps;
     bool appsRead = false;
@@ -149,6 +151,7 @@ void LoadSettings() {
     g.lastName = j.value("watchName", "");
     g.weatherCity = j.value("weatherCity", "");
     g.weatherHere = j.value("weatherHere", false);
+    g.forwardNotifications = j.value("forwardNotifications", false);
     g.cities.clear();
     for (auto& c : j.value("worldClock", nlohmann::json::array()))
         g.cities.push_back({c.value("name", ""), c.value("offset", 0), c.value("riseH", 7), c.value("riseM", 0),
@@ -198,7 +201,7 @@ void SaveSettings() {
 
 void SaveSettingsFile() {
     nlohmann::json j = {{"watch", g.lastAddress}, {"watchName", g.lastName}, {"assistant", g.aiEdit.ToJson()},
-                        {"healthConnect", g.healthConnect.load()}, {"weatherCity", g.weatherCity}, {"weatherHere", g.weatherHere},
+                        {"healthConnect", g.healthConnect.load()}, {"weatherCity", g.weatherCity}, {"weatherHere", g.weatherHere}, {"forwardNotifications", g.forwardNotifications},
                         {"monitor", {{"managed", g.mon.managed}, {"hr", g.mon.hr.monitoring},
                                      {"hrHighAlert", g.mon.hr.highAlert}, {"hrLowAlert", g.mon.hr.lowAlert},
                                      {"hrHigh", g.mon.hr.high}, {"hrLow", g.mon.hr.low}, {"spo2", g.mon.spo2},
@@ -670,6 +673,24 @@ void PostV3(const char* label, uint16_t cmd, Bytes payload, F after) {
     });
 }
 
+void DrawNotifications() {
+    ImGui::SeparatorText(T("Notifications"));
+    if (!g.mediaSupported) {
+        ImGui::TextWrapped("%s", T("Forwarding notifications needs the full build of LunaLink (notification access, which Play Protect blocks for apps installed from a file)."));
+        return;
+    }
+    if (!g.mediaAccess) {
+        ImGui::TextWrapped("%s", T("LunaLink needs notification access to forward notifications."));
+        if (WideButton(T("Allow access##notify"))) platform::AskMediaAccess();
+        return;
+    }
+    if (ImGui::Checkbox(T("Forward notifications to the watch"), &g.forwardNotifications)) {
+        platform::ForwardNotifications(g.forwardNotifications);
+        SaveSettings();
+    }
+    ImGui::TextDisabled("%s", T("Apps whose icon realme Link already sent (WhatsApp, Messenger, Gmail and others) show it; other apps show without one."));
+}
+
 void DrawMore(bool connected) {
     const int kContactPick = 0x7C0A;
     // favourite contacts
@@ -888,6 +909,7 @@ void DrawWatch() {
         }
         DrawWeather();
         DrawExtras(true);
+        DrawNotifications();
         DrawMore(true);
         ImGui::SeparatorText(T("Data folder"));
         double now = ImGui::GetTime();
@@ -1569,6 +1591,13 @@ void AppInit() {
         std::lock_guard<std::mutex> l(g.m);
         g.restored = files;
     };
+    cb.onNotification = [](const std::string& pkg, const std::string& app, const std::string& title,
+                           const std::string& text) {
+        if (!g.forwardNotifications || !g.session || !platform::BleTransport().Connected()) return;
+        uint16_t id = extras::AppId(pkg);
+        g.session->SendV3(extras::kCmdNotification, extras::Notification(id, g.notificationNumber++, app, title, text));
+        Log("notification sent: " + app + (id ? "" : " (no icon on the watch)"));
+    };
     cb.onText = [](int id, const std::string& text) {
         std::lock_guard<std::mutex> l(g.m);
         g.edited[id] = text;
@@ -1581,6 +1610,7 @@ void AppInit() {
     g.companion->SetAssistant(g.aiEdit);
     g.companion->SetWeatherCity(g.weatherCity, platform::Language());
     g.companion->SetWeatherHere(g.weatherHere && platform::LocationGranted());
+    platform::ForwardNotifications(g.forwardNotifications);
     g.session->SetEventHandler([](const Incoming& in) {
         if (g.companion) g.companion->OnWatchEvent(in);
     });

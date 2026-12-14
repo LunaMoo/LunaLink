@@ -206,6 +206,34 @@ std::vector<App> ParseApps(const Bytes& r) {
     return apps;
 }
 
+Bytes Notification(uint16_t appId, uint32_t number, const std::string& app, const std::string& title,
+                   const std::string& text) {
+    std::string a = Cut(app, 32), t = Cut(title, 64), x = Cut(text, 400);
+    Bytes p = {0x01, 0x01, 0x00, 0x01, uint8_t(appId), uint8_t(appId >> 8)};
+    for (int i = 0; i < 4; ++i) p.push_back(uint8_t(number >> (8 * i)));
+    for (int i = 0; i < 4; ++i) p.push_back(uint8_t(t.size() >> (8 * i)));
+    p.push_back(uint8_t(x.size()));
+    p.push_back(uint8_t(x.size() >> 8));
+    p.push_back(0x01);
+    p.push_back(uint8_t(a.size()));
+    p.push_back(uint8_t(a.size()));
+    p.insert(p.end(), a.begin(), a.end());
+    p.insert(p.end(), t.begin(), t.end());
+    p.insert(p.end(), x.begin(), x.end());
+    return p;
+}
+
+uint16_t AppId(const std::string& pkg) {
+    static const std::pair<const char*, uint16_t> ids[] = {
+        {"com.whatsapp", 1980}, {"com.facebook.orca", 14624}, {"com.facebook.katana", 3590},
+        {"com.instagram.android", 10352}, {"com.google.android.gm", 7077}, {"com.google.android.calendar", 19374},
+        {"com.microsoft.office.outlook", 15679}, {"com.shazam.android", 15050}, {"com.snapchat.android", 5612},
+        {"com.tinder", 16863}};
+    for (auto& [p, id] : ids)
+        if (pkg == p) return id;
+    return 0;
+}
+
 Bytes UninstallApp(const std::string& package) {
     Bytes p = {0x02, 0x02, uint8_t(package.size() + 1), 0x01, 0x00, 0x00, 0x00};
     p.insert(p.end(), package.begin(), package.end());

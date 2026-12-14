@@ -88,4 +88,14 @@ Bytes ListApps();
 std::vector<App> ParseApps(const Bytes& reply);
 Bytes UninstallApp(const std::string& package);
 
+// A notification, v3 0x60: 01 01 00 01 | app id u16 | number u32 | title length u32 | text length u16 | 01 |
+// app name length | app name length (WhatsApp: 08 08; which byte is what is unknown) | app name | title | text.
+// The app id is the one under which the watch keeps the app's icon (v3 0x3C list); realme Link's ids for
+// common apps are in AppId. The watch answers 01 00.
+constexpr uint16_t kCmdNotification = 0x0060;
+Bytes Notification(uint16_t appId, uint32_t number, const std::string& app, const std::string& title,
+                   const std::string& text);
+// realme Link's id for an Android package (its icon is on the watch once realme Link sent it), or 0.
+uint16_t AppId(const std::string& package);
+
 }  // namespace ll::extras

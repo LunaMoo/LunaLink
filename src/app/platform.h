@@ -33,7 +33,10 @@ struct Callbacks {
     std::function<void(const std::string& name, Bytes data)> onFile;     // a picked file (any thread)
     std::function<void(const std::string&)> onLog;                       // any thread
     std::function<void(const Media&)> onMedia;                           // any thread
-    std::function<void(int id, const std::string& text)> onText;        // a native text dialog closed with OK
+    std::function<void(int id, const std::string& text)> onText;
+    // another app posted a notification (full build, with notification access, while forwarding is on)
+    std::function<void(const std::string& pkg, const std::string& app, const std::string& title,
+                       const std::string& text)> onNotification;        // a native text dialog closed with OK
     std::function<void(int files)> onRestored;                           // data came back from the data folder
 };
 
@@ -89,6 +92,7 @@ bool CurrentLocation(double& lat, double& lon, std::string& place);
 void RingPhone(bool on);
 // The system contact picker; Callbacks::onText(id, "name\nnumber"). Desktop: nothing.
 void PickContact(int id);
+void ForwardNotifications(bool on);
 bool PhoneRinging();
 
 // Blocking HTTPS for the assistant, from any thread but the UI's.

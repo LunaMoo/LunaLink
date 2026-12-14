@@ -731,6 +731,11 @@ static void TestExtras2() {
     auto apps = extras::ParseApps(FromHex("02 03 00 01 00 00 00 00 00 00 00 00 00 00 00 00 A0 00 BE 6B 51 00 0F 60 03 00 03 00 00 00 00 00 00 00 00 00 00 2C 00 00 00 BB 87 08 00 0E 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 63 6F 6D 2E 78 66 61 69 74 68 2E 6D 61 70 31 2E 31 2E 38 24 04 00 00 F1 70 09 00 17 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 63 6F 6D 2E 74 69 63 6B 74 69 63 6B 2E 74 61 73 6B 2E 77 61 74 63 68 31 2E 30 2E 36 09 00 00 00 96 9B 3C 00 15 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 63 6F 6D 2E 78 66 61 69 74 68 2E 77 68 61 63 6B 61 6D 6F 6C 65 31 2E 30 2E 38"));
     CHECK(apps.size() == 3 && apps[0].package == "com.xfaith.map" && apps[0].version == "1.1.8" && apps[0].size == 559035);
     CHECK(apps[2].package == "com.xfaith.whackamole");
+    // a notification in realme Link's layout (made-up title and text; the captured header was
+    // 01 01 00 01 BC 07 | 03 00 00 00 | 02 00 00 00 | 04 00 | 01 08 08 | "WhatsApp" title text)
+    Bytes nb = extras::Notification(extras::AppId("com.whatsapp"), 3, "WhatsApp", "Al", "Hej!");
+    CHECK(nb == FromHex("01 01 00 01 BC 07 03 00 00 00 02 00 00 00 04 00 01 08 08 "
+                        "57 68 61 74 73 41 70 70 41 6C 48 65 6A 21"));
     CHECK(extras::UninstallApp("com.xfaith.game-2048") == FromHex("02 02 15 01 00 00 00 63 6F 6D 2E 78 66 61 69 74 68 2E 67 61 6D 65 2D 32 30 34 38 00"));
 }
 
