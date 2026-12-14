@@ -441,11 +441,15 @@ void PostSync() {
     });
 }
 
+void Hint(const char* text);
+
 // ---------------------------------------------------------------- touch scrolling
 // Dear ImGui scrolls with a wheel or the scrollbar; on a phone the content follows the finger instead, and keeps
 // gliding after a flick. Once a press moves far enough it becomes a scroll and no longer clicks what it started on.
 struct TouchScroll {
-    ImGuiWindow* target = nullptr;
+    ImGuiWindow* hovered = nullptr;  // where the press started
+    ImGuiWindow* target = nullptr;   // what it scrolls, once it is a drag
+    int axis = 1;                    // 0 sideways (the tab strip), 1 up and down
     bool dragging = false;
     float velocity = 0;  // pixels per second, after release
     bool Moving() const { return dragging || std::fabs(velocity) > 1; }
@@ -457,35 +461,90 @@ void UpdateTouchScroll() {
     TouchScroll& t = g_touch;
     float dt = std::max(io.DeltaTime, 1.0f / 240);
     if (ImGui::IsMouseClicked(0)) {
+        t.hovered = c.HoveredWindow;
         t.target = nullptr;
         t.dragging = false;
         t.velocity = 0;
-        for (ImGuiWindow* w = c.HoveredWindow; w; w = w->ParentWindow)
-            if (w->ScrollMax.y > 0) {
-                t.target = w;
-                break;
-            }
     }
-    if (!t.target) return;
     if (ImGui::IsMouseDown(0)) {
         bool typing = c.ActiveId != 0 && c.ActiveId == c.InputTextState.ID;
-        if (!t.dragging && !typing && std::fabs(ImGui::GetMouseDragDelta(0).y) > Em() * 0.6f) {
-            t.dragging = true;
-            ImGui::ClearActiveID();  // the button under the finger must not fire on release
+        ImVec2 d = ImGui::GetMouseDragDelta(0);
+        if (!t.dragging && !typing && t.hovered && std::max(std::fabs(d.x), std::fabs(d.y)) > Em() * 0.6f) {
+            // the direction the finger moves picks what scrolls: the nearest window that scrolls that way
+            t.axis = std::fabs(d.x) > std::fabs(d.y) ? 0 : 1;
+            for (ImGuiWindow* w = t.hovered; w; w = w->ParentWindow)
+                if (w->ScrollMax[t.axis] > 0) {
+                    t.target = w;
+                    break;
+                }
+            if (t.target) {
+                t.dragging = true;
+                ImGui::ClearActiveID();  // the button under the finger must not fire on release
+            }
         }
         if (t.dragging) {
-            ImGui::SetScrollY(t.target, t.target->Scroll.y - io.MouseDelta.y);
-            float v = -io.MouseDelta.y / dt;
+            float move = t.axis ? io.MouseDelta.y : io.MouseDelta.x;
+            if (t.axis) ImGui::SetScrollY(t.target, t.target->Scroll.y - move);
+            else ImGui::SetScrollX(t.target, t.target->Scroll.x - move);
+            float v = -move / dt;
             t.velocity = t.velocity * 0.6f + v * 0.4f;  // smoothed, for the flick
         }
         return;
     }
     if (t.dragging) t.dragging = false;  // released: glide on with t.velocity
-    if (std::fabs(t.velocity) > 1) {
-        ImGui::SetScrollY(t.target, t.target->Scroll.y + t.velocity * dt);
+    if (t.target && std::fabs(t.velocity) > 1) {
+        if (t.axis) ImGui::SetScrollY(t.target, t.target->Scroll.y + t.velocity * dt);
+        else ImGui::SetScrollX(t.target, t.target->Scroll.x + t.velocity * dt);
         t.velocity *= std::exp(-4.0f * dt);
         if (std::fabs(t.velocity) < 20) t.velocity = 0;
     }
+}
+
+// ---------------------------------------------------------------- tabs
+// A strip of tabs: they share the width when they fit, else the strip scrolls sideways under the finger
+// (Dear ImGui's tab bar only scrolls with arrow buttons, which also cover the last tab).
+void DrawTabStrip() {
+    struct Item {
+        const char* name;
+        Tab tab;
+    };
+    const Item items[] = {{T("Watch"), Tab::Watch}, {T("Health"), Tab::Health}, {T("Faces"), Tab::Faces},
+                          {T("Apps"), Tab::Apps},   {T("Assistant"), Tab::Assistant}, {T("Log"), Tab::Log}};
+    static Tab shown = Tab::Watch;
+    bool jumped = false;
+    if (g.switchTo) {
+        jumped = *g.switchTo != g.tab;
+        g.tab = *g.switchTo;
+    }
+    ImGuiStyle& st = ImGui::GetStyle();
+    float pad = Em() * 0.9f, total = 0, h = ImGui::GetFrameHeight() + Em() * 0.3f;
+    float widths[6];
+    for (int i = 0; i < 6; ++i) total += widths[i] = ImGui::CalcTextSize(items[i].name).x + 2 * pad;
+    float avail = ImGui::GetContentRegionAvail().x;
+    float gaps = st.ItemSpacing.x * 0.5f * 5;
+    if (total + gaps < avail)  // they fit: stretch them to the full width
+        for (float& w : widths) w *= (avail - gaps) / total;
+    ImGui::BeginChild("##tabstrip", ImVec2(0, h), 0,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoBackground);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(st.ItemSpacing.x * 0.5f, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, Em() * 0.35f);
+    for (int i = 0; i < 6; ++i) {
+        bool on = g.tab == items[i].tab;
+        ImGui::PushStyleColor(ImGuiCol_Button, on ? st.Colors[ImGuiCol_TabSelected] : st.Colors[ImGuiCol_Tab]);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, st.Colors[ImGuiCol_TabHovered]);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, st.Colors[ImGuiCol_TabSelected]);
+        if (i) ImGui::SameLine();
+        if (ImGui::Button(items[i].name, ImVec2(widths[i], h)) && !g_touch.Moving()) g.tab = items[i].tab;
+        ImGui::PopStyleColor(3);
+        if (on && (jumped || shown != g.tab)) ImGui::SetScrollHereX(0.5f);  // keep the chosen tab in view
+    }
+    ImGui::PopStyleVar(2);
+    // with a mouse: the wheel scrolls the strip sideways
+    if (ImGui::IsWindowHovered() && ImGui::GetIO().MouseWheel != 0)
+        ImGui::SetScrollX(ImGui::GetScrollX() - ImGui::GetIO().MouseWheel * Em() * 3);
+    ImGui::EndChild();
+    if (shown != g.tab) ImGui::SetNextWindowScroll(ImVec2(0, 0));  // a new page starts at its top
+    shown = g.tab;
 }
 
 // ---------------------------------------------------------------- top bar
@@ -502,7 +561,7 @@ void DrawStatus() {
     ImGui::TextColored(col, "%s", what);
     if (!g.lastName.empty() || !g.lastAddress.empty()) {
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", (g.lastName.empty() ? g.lastAddress : g.lastName).c_str());
+        Hint((g.lastName.empty() ? g.lastAddress : g.lastName).c_str());
     }
     SessionStatus st = g.session->Status();
     if (link == LinkState::Connected && st.battery >= 0) {
@@ -510,7 +569,7 @@ void DrawStatus() {
         const char* state = st.batteryState == 1 ? T("charging") : st.batteryState == 2 ? T("full") : "";
         ImGui::TextDisabled("·  %s %d%% %s", T("Battery"), st.battery, state);
     }
-    if (!note.empty() && link != LinkState::Connected) ImGui::TextDisabled("%s", note.c_str());
+    if (!note.empty() && link != LinkState::Connected) Hint(note.c_str());
 
     if (st.busy) {
         ImGui::TextUnformatted(st.task.c_str());
@@ -527,8 +586,20 @@ void DrawStatus() {
 // ---------------------------------------------------------------- Watch tab
 bool TextField(const char* id, const char* title, std::string& value, int kind = 0, float height = 0);
 
+// A section that opens and closes; rarely used settings start closed so the page stays short.
+bool Fold(const char* title, bool open = false) {
+    ImGui::Spacing();
+    return ImGui::CollapsingHeader(title, open ? ImGuiTreeNodeFlags_DefaultOpen : 0);
+}
+
+// Grey help text that wraps at the screen's edge (TextDisabled would run off a phone's screen).
+void Hint(const char* text) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("%s", text);
+    ImGui::PopStyleColor();
+}
+
 void DrawWeather() {
-    ImGui::SeparatorText(T("Weather"));
     ImGui::TextWrapped("%s", T("Your city's forecast (Open-Meteo, free) goes to the watch's weather screen and to the assistant."));
     if (platform::LocationSupported()) {
         bool here = g.weatherHere;
@@ -548,11 +619,11 @@ void DrawWeather() {
                 granted = now;
             }
             if (!granted) {
-                ImGui::TextDisabled("%s", T("LunaLink needs permission to use the location."));
+                Hint(T("LunaLink needs permission to use the location."));
                 if (WideButton(T("Allow location"))) platform::AskLocation();
             }
         }
-        ImGui::TextDisabled("%s", g.weatherHere ? T("City (when the location is unknown):") : T("City:"));
+        Hint(g.weatherHere ? T("City (when the location is unknown):") : T("City:"));
     }
     std::string city = g.weatherCity;
     bool changed = TextField("##city", T("City"), city) && city != g.weatherCity;
@@ -562,10 +633,10 @@ void DrawWeather() {
         SaveSettings();
         g.companion->SetWeatherCity(g.weatherCity, platform::Language());
     }
-    if (g.weatherCity.empty() && !g.weatherHere) ImGui::TextDisabled("%s", T("Type a city to turn weather on."));
+    if (g.weatherCity.empty() && !g.weatherHere) Hint(T("Type a city to turn weather on."));
     else {
         std::string st = g.companion->WeatherStatus();
-        ImGui::TextDisabled("%s", st.empty() ? T("Fetching...") : st.c_str());
+        Hint(st.empty() ? T("Fetching...") : st.c_str());
         if (WideButton(T("Refresh the weather"))) g.companion->RefreshWeather();
     }
 }
@@ -628,19 +699,18 @@ std::string SportLabel(int t) {
     return n ? T(n) : b;
 }
 
-void DrawExtras(bool connected) {
-    // find
-    ImGui::SeparatorText(T("Find"));
+void DrawFind(bool connected) {
     ImGui::BeginDisabled(!connected);
     if (WideButton(T("Find the watch"))) {
         g.session->Send(extras::FindWatch(true));
         Log("find the watch: sent");
     }
     ImGui::EndDisabled();
-    ImGui::TextDisabled("%s", T("Looking for the phone from the watch makes it ring loudly, even when silenced."));
+    Hint(T("Looking for the phone from the watch makes it ring loudly, even when silenced."));
 
-    // world clock
-    ImGui::SeparatorText(T("World clock"));
+}
+
+void DrawWorldClock(bool connected) {
     int remove = -1;
     for (size_t i = 0; i < g.cities.size(); ++i) {
         auto& c = g.cities[i];
@@ -668,18 +738,19 @@ void DrawExtras(bool connected) {
     }
     static std::string newCity;
     bool typed = TextField("##newcity", T("Add a city"), newCity);
-    if (g.addingCity) ImGui::TextDisabled("%s", T("Looking up..."));
+    if (g.addingCity) Hint(T("Looking up..."));
     else if (WideButton(T("Add a city")) || (typed && platform::Mobile() && !newCity.empty())) {
         AddCity(newCity);
         newCity.clear();
     }
     {
         std::lock_guard<std::mutex> l(g.m);
-        if (!g.cityNote.empty()) ImGui::TextDisabled("%s", g.cityNote.c_str());
+        if (!g.cityNote.empty()) Hint(g.cityNote.c_str());
     }
 
-    // sports list and auto-detection
-    ImGui::SeparatorText(T("Workouts"));
+}
+
+void DrawWorkouts(bool connected) {
     ImGui::BeginDisabled(!connected);
     if (WideButton(T("Read from the watch"))) ReadSportsAndSwitches();
     ImGui::EndDisabled();
@@ -760,7 +831,6 @@ void PostV3(const char* label, uint16_t cmd, Bytes payload, F after) {
 }
 
 void DrawNotifications() {
-    ImGui::SeparatorText(T("Notifications"));
     if (!g.mediaSupported) {
         ImGui::TextWrapped("%s", T("Forwarding notifications needs the full build of LunaLink (notification access, which Play Protect blocks for apps installed from a file)."));
         return;
@@ -781,10 +851,10 @@ void DrawNotifications() {
         if (!g.watchAppsOn) platform::GlyphixClose();
     }
     if (g.watchAppsOn) {
-        ImGui::TextDisabled("%s", g.watchApps && g.watchApps->Up() ? T("Watch apps: connected") : T("Watch apps: connecting..."));
+        Hint(g.watchApps && g.watchApps->Up() ? T("Watch apps: connected") : T("Watch apps: connecting..."));
         ImGui::Spacing();
         ImGui::TextUnformatted(T("Map app tiles"));
-        ImGui::TextDisabled("%s", T("Without a key the watch's map shows OpenStreetMap (map) and Esri World Imagery (satellite). "
+        Hint(T("Without a key the watch's map shows OpenStreetMap (map) and Esri World Imagery (satellite). "
                                     "With your own Google Maps Platform key (Map Tiles API enabled) it shows Google's maps."));
         std::string key = g.googleMapsKey;
         if (TextField("##gmapskey", T("Google Maps key (optional)"), key, 1) && key != g.googleMapsKey) {
@@ -795,10 +865,9 @@ void DrawNotifications() {
     }
 }
 
-void DrawMore(bool connected) {
-    const int kContactPick = 0x7C0A;
-    // favourite contacts
-    ImGui::SeparatorText(T("Favourite contacts"));
+const int kContactPick = 0x7C0A;
+
+void DrawContacts(bool connected) {
     bool sendContacts = false;
     {
         std::lock_guard<std::mutex> l(g.m);
@@ -831,8 +900,9 @@ void DrawMore(bool connected) {
                    [](const Bytes&) { Log("contacts sent"); });
     }
 
-    // quick replies
-    ImGui::SeparatorText(T("Quick replies"));
+}
+
+void DrawReplies(bool connected) {
     for (int k = 0; k < 2; ++k) {
         ImGui::TextUnformatted(k == 0 ? T("To messages:") : T("To calls:"));
         auto& v = g.replies[k];
@@ -868,8 +938,9 @@ void DrawMore(bool connected) {
         }
     }
 
-    // event reminders
-    ImGui::SeparatorText(T("Event reminders"));
+}
+
+void DrawReminders(bool connected) {
     static const char* repeats[] = {"Once", "Daily", "Weekly", "Monthly", "Yearly"};
     for (size_t i = 0; i < g.reminders.size(); ++i) {
         auto& r = g.reminders[i];
@@ -925,8 +996,6 @@ void DrawMore(bool connected) {
         draft.title.clear();
     }
     ImGui::EndDisabled();
-
-    ImGui::TextDisabled("%s", T("Watch apps: see the Apps tab."));
 }
 
 void DrawWatch() {
@@ -944,69 +1013,78 @@ void DrawWatch() {
     } else if (!g.lastAddress.empty()) {
         if (WideButton(T("Connect to the last watch"))) platform::Connect(g.lastAddress);
     }
-    if (WideButton(g.scanning ? T("Stop searching") : T("Find watches"))) {
-        g.scanning = !g.scanning;
-        if (g.scanning) {
+    // finding watches: up front until one is connected, then folded away
+    bool connected = link == LinkState::Connected;
+    if (!connected || g.scanning ? true : Fold(T("Other watches"))) {
+        if (WideButton(g.scanning ? T("Stop searching") : T("Find watches"))) {
+            g.scanning = !g.scanning;
+            if (g.scanning) {
+                std::lock_guard<std::mutex> l(g.m);
+                g.devices.clear();
+            }
+            g.scanning ? platform::StartScan() : platform::StopScan();
+        }
+        Hint(T("A watch already paired with this phone is listed first. Close realme Link before connecting: the watch talks to one app at a time."));
+        std::vector<Device> devs;
+        {
             std::lock_guard<std::mutex> l(g.m);
-            g.devices.clear();
+            devs = g.devices;
         }
-        g.scanning ? platform::StartScan() : platform::StopScan();
+        std::stable_sort(devs.begin(), devs.end(), [](const Device& a, const Device& b) { return a.bonded > b.bonded; });
+        for (auto& d : devs) {
+            ImGui::PushID(d.address.c_str());
+            std::string label = (d.name.empty() ? std::string(T("(no name)")) : d.name) + "\n" + d.address +
+                                (d.bonded ? std::string("  ·  ") + T("paired") : "");
+            if (ImGui::Selectable(label.c_str(), d.address == g.lastAddress, 0, ImVec2(0, Em() * 2.6f))) Connect(d);
+            ImGui::PopID();
+        }
     }
-    ImGui::TextDisabled("%s", T("A watch already paired with this phone is listed first. Close realme Link before connecting: the watch talks to one app at a time."));
-    if (platform::Mobile()) {
-        double t = ImGui::GetTime();
-        if (t - g.mediaAccessChecked > 2) {
-            g.mediaSupported = platform::MediaSupported();
-            g.mediaAccess = g.mediaSupported && platform::HasMediaAccess();
-            g.mediaAccessChecked = t;
+    if (!platform::Mobile()) return;
+    double t = ImGui::GetTime();
+    if (t - g.mediaAccessChecked > 2) {
+        g.mediaSupported = platform::MediaSupported();
+        g.mediaAccess = g.mediaSupported && platform::HasMediaAccess();
+        g.mediaAccessChecked = t;
+    }
+    // used often: open
+    if (Fold(T("Music"), true)) {
+        platform::Media m = g.companion->NowPlaying();
+        if (!g.mediaSupported) {
+            Hint(T("The watch's music buttons control the phone's player. Showing the song on the watch needs the full build of LunaLink (notification access, which Play Protect blocks for apps installed from a file)."));
+        } else if (!g.mediaAccess) {
+            ImGui::TextWrapped("%s", T("To show what the phone plays on the watch and use the watch's music buttons, LunaLink needs notification access."));
+            if (WideButton(T("Allow access"))) platform::AskMediaAccess();
+        } else if (m.state == 1 || m.state == 2) {
+            ImGui::TextWrapped("%s %s%s%s", m.state == 1 ? T("Playing:") : T("Paused:"), m.title.c_str(),
+                               m.artist.empty() ? "" : " - ", m.artist.c_str());
+        } else {
+            Hint(T("Nothing plays right now."));
         }
-        ImGui::SeparatorText(T("Music"));
         if (ImGui::Checkbox(T("Music control on the watch"), &g.musicControl)) {
             SaveSettings();
             bool on = g.musicControl;
             g.session->Post(T("Music"), [on](WatchSession& s) { SendMusicControl(s, on); });
         }
-        if (!g.mediaSupported) {
-            ImGui::TextWrapped("%s", T("The watch's music buttons control the phone's player. Showing the song on the watch needs the full build of LunaLink (notification access, which Play Protect blocks for apps installed from a file)."));
-        } else if (!g.mediaAccess) {
-            ImGui::TextWrapped("%s", T("To show what the phone plays on the watch and use the watch's music buttons, LunaLink needs notification access."));
-            if (WideButton(T("Allow access"))) platform::AskMediaAccess();
-        } else {
-            platform::Media m = g.companion->NowPlaying();
-            if (m.state == 1 || m.state == 2)
-                ImGui::TextWrapped("%s %s%s%s", m.state == 1 ? T("Playing:") : T("Paused:"), m.title.c_str(),
-                                   m.artist.empty() ? "" : " - ", m.artist.c_str());
-            else
-                ImGui::TextDisabled("%s", T("Nothing plays right now."));
-        }
-        DrawWeather();
-        DrawExtras(true);
-        DrawNotifications();
-        DrawMore(true);
-        ImGui::SeparatorText(T("Data folder"));
+    }
+    if (Fold(T("Find"), true)) DrawFind(true);
+    // set once, then rarely: closed
+    if (Fold(T("Weather"))) DrawWeather();
+    if (Fold(T("Notifications"))) DrawNotifications();
+    if (Fold(T("World clock"))) DrawWorldClock(true);
+    if (Fold(T("Workouts"))) DrawWorkouts(true);
+    if (Fold(T("Favourite contacts"))) DrawContacts(true);
+    if (Fold(T("Quick replies"))) DrawReplies(true);
+    if (Fold(T("Event reminders"))) DrawReminders(true);
+    if (Fold(T("Data folder"))) {
         double now = ImGui::GetTime();
         if (now - g.dataFolderChecked > 2) {
             g.dataFolderChecked = now;
             g.dataFolder = platform::DataFolder();
         }
         ImGui::TextWrapped("%s", T("Settings, health data and faces are also copied to a folder you pick. It stays when LunaLink is uninstalled: pick it again after reinstalling and everything comes back."));
-        if (!g.dataFolder.empty()) ImGui::TextDisabled("%s %s/LunaLink", T("Folder:"), g.dataFolder.c_str());
+        if (!g.dataFolder.empty()) Hint((std::string(T("Folder:")) + " " + g.dataFolder + "/LunaLink").c_str());
         if (WideButton(g.dataFolder.empty() ? T("Pick a folder") : T("Change the folder"))) platform::PickDataFolder();
-        if (!g.dataFolderNote.empty()) ImGui::TextDisabled("%s", g.dataFolderNote.c_str());
-        ImGui::Separator();
-    }
-    std::vector<Device> devs;
-    {
-        std::lock_guard<std::mutex> l(g.m);
-        devs = g.devices;
-    }
-    std::stable_sort(devs.begin(), devs.end(), [](const Device& a, const Device& b) { return a.bonded > b.bonded; });
-    for (auto& d : devs) {
-        ImGui::PushID(d.address.c_str());
-        std::string label = (d.name.empty() ? std::string(T("(no name)")) : d.name) + "\n" + d.address +
-                            (d.bonded ? std::string("  ·  ") + T("paired") : "");
-        if (ImGui::Selectable(label.c_str(), d.address == g.lastAddress, 0, ImVec2(0, Em() * 2.6f))) Connect(d);
-        ImGui::PopID();
+        if (!g.dataFolderNote.empty()) Hint(g.dataFolderNote.c_str());
     }
 }
 
@@ -1028,6 +1106,7 @@ std::vector<Point> Samples(const json& j) {
 }
 
 // A 24-hour chart: line (gaps over maxGap seconds break it) or bars of barSec width.
+
 void DayChart(const char* id, const std::vector<Point>& pts, ImU32 col, bool bars = false, float barSec = 900, float maxGap = 1800) {
     ImGui::PushID(id);
     float w = ImGui::GetContentRegionAvail().x, h = Em() * 6;
@@ -1082,7 +1161,7 @@ void Big(const char* value, const char* label) {
     ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.6f);
     ImGui::TextUnformatted(value);
     ImGui::PopFont();
-    ImGui::TextDisabled("%s", label);
+    Hint(label);
     ImGui::EndGroup();
 }
 
@@ -1130,7 +1209,6 @@ void PostMonitor() {
 }
 
 void DrawMonitor(bool connected) {
-    ImGui::SeparatorText(T("Measuring on the watch"));
     if (!g.mon.managed) {
         ImGui::TextWrapped("%s", T("Heart rate, SpO2, stress and noise measuring and their alerts, as in realme Link. Until you change them here, the watch keeps its own settings."));
         ImGui::BeginDisabled(!connected);
@@ -1177,6 +1255,37 @@ void DrawMonitor(bool connected) {
     }
 }
 
+// Rarely changed: below the charts, closed.
+void DrawHealthSettings(bool connected) {
+    ImGui::Spacing();
+    if (Fold(T("Measuring on the watch"))) DrawMonitor(connected);
+    if (platform::Mobile() && Fold("Health Connect")) {
+        double t = ImGui::GetTime();
+        if (t - g.hcChecked > 2) {
+            g.hcChecked = t;
+            g.hcAvailable = platform::HealthConnectAvailable();
+            g.hcGranted = g.hcAvailable && platform::HealthConnectGranted();
+        }
+        if (!g.hcAvailable) {
+            Hint(T("Health Connect (for Fit and other health apps) needs Android 14 or newer."));
+        } else if (!g.hcGranted) {
+            if (ImGui::Button(T("Connect to Health Connect"))) {
+                platform::HealthConnectAsk();
+                g.healthConnect = true;
+                SaveSettings();
+            }
+        } else {
+            bool on = g.healthConnect;
+            if (ImGui::Checkbox(T("Send to Health Connect after each sync"), &on)) {
+                g.healthConnect = on;
+                SaveSettings();
+            }
+            if (ImGui::Button(T("Send all days")))
+                for (auto& d : g.store->Days()) WriteHealthConnect(d);
+        }
+    }
+}
+
 void DrawHealth() {
     int v = g.healthVersion.load();
     if (v != g.shownVersion) {
@@ -1194,35 +1303,9 @@ void DrawHealth() {
         ImGui::SameLine();
         ImGui::TextDisabled("%s %s", T("Last sync:"), st.lastSync.c_str());
     }
-    DrawMonitor(connected);
-    if (platform::Mobile()) {  // Health Connect
-        double t = ImGui::GetTime();
-        if (t - g.hcChecked > 2) {
-            g.hcChecked = t;
-            g.hcAvailable = platform::HealthConnectAvailable();
-            g.hcGranted = g.hcAvailable && platform::HealthConnectGranted();
-        }
-        if (!g.hcAvailable) {
-            ImGui::TextDisabled("%s", T("Health Connect (for Fit and other health apps) needs Android 14 or newer."));
-        } else if (!g.hcGranted) {
-            if (ImGui::Button(T("Connect to Health Connect"))) {
-                platform::HealthConnectAsk();
-                g.healthConnect = true;
-                SaveSettings();
-            }
-        } else {
-            bool on = g.healthConnect;
-            if (ImGui::Checkbox(T("Send to Health Connect after each sync"), &on)) {
-                g.healthConnect = on;
-                SaveSettings();
-            }
-            ImGui::SameLine();
-            if (ImGui::Button(T("Send all days")))
-                for (auto& d : g.store->Days()) WriteHealthConnect(d);
-        }
-    }
     if (g.days.empty()) {
         ImGui::TextWrapped("%s", T("No health data yet. Connect the watch: it syncs on every connection."));
+        DrawHealthSettings(connected);
         return;
     }
     // day picker
@@ -1244,7 +1327,6 @@ void DrawHealth() {
         g.dayData = g.store->Load(g.day);
     }
     const json& d = g.dayData;
-    ImGui::BeginChild("##health", ImVec2(0, 0));
 
     if (d.contains("activity") && Section(T("Activity"))) {
         const json& a = d["activity"];
@@ -1316,7 +1398,7 @@ void DrawHealth() {
         Stats(pts, s.unit);
         DayChart(s.key, pts, s.col, false, 0, 4 * 3600);
     }
-    ImGui::EndChild();
+    DrawHealthSettings(connected);
 }
 
 // ---------------------------------------------------------------- Faces tab
@@ -1351,9 +1433,9 @@ void DrawApps() {
     }
     if (!g.appsNote.empty()) {
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", g.appsNote.c_str());
+        Hint(g.appsNote.c_str());
     }
-    ImGui::TextDisabled("%s", T("Apps installed from a file are kept on the phone, in the data folder's LunaLink/apps. .app files copied there show up after \"Look in the folder\"."));
+    Hint(T("Apps installed from a file are kept on the phone, in the data folder's LunaLink/apps. .app files copied there show up after \"Look in the folder\"."));
 
     float icon = Em() * 3;
     auto row = [&](const State::LibApp* lib, const std::string& package, const std::string& version, uint32_t size) {
@@ -1369,8 +1451,8 @@ void DrawApps() {
     };
 
     ImGui::SeparatorText(T("On the watch"));
-    if (!connected) ImGui::TextDisabled("%s", T("Connect to the watch to see its apps."));
-    else if (read && onWatch.empty() && !st.busy) ImGui::TextDisabled("%s", T("No apps."));
+    if (!connected) Hint(T("Connect to the watch to see its apps."));
+    else if (read && onWatch.empty() && !st.busy) Hint(T("No apps."));
     for (auto& a : onWatch) {
         const State::LibApp* lib = LibraryApp(a.package);
         ImGui::PushID(("w" + a.package).c_str());
@@ -1416,7 +1498,7 @@ void DrawApps() {
     if (ImGui::BeginPopupModal("##uninstall", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         const State::LibApp* lib = LibraryApp(g.confirmUninstall);
         ImGui::Text("%s %s?", T("Uninstall"), lib ? lib->info.name.c_str() : g.confirmUninstall.c_str());
-        if (!lib) ImGui::TextDisabled("%s", T("It is not kept on the phone: installing it again needs its .app file."));
+        if (!lib) Hint(T("It is not kept on the phone: installing it again needs its .app file."));
         if (ImGui::Button(T("Uninstall"), ImVec2(Em() * 6, 0))) {
             std::string pkg = g.confirmUninstall;
             g.session->Post(std::string(T("Uninstalling")) + " " + pkg, [pkg](WatchSession& s) {
@@ -1460,7 +1542,7 @@ void DrawFaces() {
     if (platform::HasBluetooth()) {
         ImGui::BeginDisabled(!connected || st.busy);
         if (WideButton(T("Install a face from a file"))) platform::PickFile();
-        ImGui::TextDisabled("%s", T("A .zip face folder, a .iwf or a .iwf.lz. A face with the same name is replaced."));
+        Hint(T("A .zip face folder, a .iwf or a .iwf.lz. A face with the same name is replaced."));
         if (ImGui::Button(T("Refresh"))) g.session->Post(T("Reading faces"), [](WatchSession& s) { s.ListFaces(); });
         ImGui::EndDisabled();
         if (st.facesKnown) {
@@ -1529,8 +1611,8 @@ void DrawFaces() {
             ImGui::EndGroup();
             ImGui::PopID();
         }
-        ImGui::TextDisabled("%s", T("Previews and saving work for faces installed with LunaLink: the watch cannot send a face back."));
-        if (connected && !st.facesKnown && !st.busy) ImGui::TextDisabled("%s", T("Tap Refresh to read the faces from the watch."));
+        Hint(T("Previews and saving work for faces installed with LunaLink: the watch cannot send a face back."));
+        if (connected && !st.facesKnown && !st.busy) Hint(T("Tap Refresh to read the faces from the watch."));
     } else {
         ImGui::TextWrapped("%s", T("Pack a face folder (.zip) into the .iwf.lz the watch takes. Path:"));
         ImGui::SetNextItemWidth(-1);
@@ -1678,7 +1760,7 @@ void DrawAssistant() {
     auto uses = [&](Provider p) { return c.speech == p || c.answer == p; };
     if (uses(Provider::Groq)) {
         KeyField(T("Groq API key"), c.groqKey);
-        ImGui::TextDisabled("%s", T("Free, no card: console.groq.com, then API Keys."));
+        Hint(T("Free, no card: console.groq.com, then API Keys."));
     }
     if (uses(Provider::Gemini)) KeyField(T("Gemini API key"), c.geminiKey);
     if (uses(Provider::OpenAI)) KeyField(T("OpenAI API key"), c.openaiKey);
@@ -1724,11 +1806,11 @@ void DrawAssistant() {
         g.aiQuestion.clear();
     }
     ImGui::EndDisabled();
-    if (thinking) ImGui::TextDisabled("%s", T("Thinking..."));
+    if (thinking) Hint(T("Thinking..."));
     auto conv = g.companion->Conversation();
     for (auto it = conv.rbegin(); it != conv.rend(); ++it) {
         ImGui::Separator();
-        ImGui::TextDisabled("%s", it->time.c_str());
+        Hint(it->time.c_str());
         if (!it->question.empty()) ImGui::TextWrapped("> %s", it->question.c_str());
         if (!it->answer.empty()) ImGui::TextWrapped("%s", it->answer.c_str());
         else ImGui::TextColored(ImVec4(1, 0.5f, 0.45f, 1), "%s", it->error.c_str());
@@ -1935,39 +2017,18 @@ void AppFrame() {
         ImGui::PopStyleColor();
     }
     ImGui::Separator();
-    if (ImGui::BeginTabBar("##tabs")) {
-        auto tab = [](const char* name, Tab t) {
-            ImGuiTabItemFlags f = g.switchTo && *g.switchTo == t ? ImGuiTabItemFlags_SetSelected : 0;
-            bool open = ImGui::BeginTabItem(name, nullptr, f);
-            if (open) g.tab = t;
-            return open;
-        };
-        if (tab(T("Watch"), Tab::Watch)) {
-            DrawWatch();
-            ImGui::EndTabItem();
-        }
-        if (tab(T("Health"), Tab::Health)) {
-            DrawHealth();
-            ImGui::EndTabItem();
-        }
-        if (tab(T("Faces"), Tab::Faces)) {
-            DrawFaces();
-            ImGui::EndTabItem();
-        }
-        if (tab(T("Apps"), Tab::Apps)) {
-            DrawApps();
-            ImGui::EndTabItem();
-        }
-        if (tab(T("Assistant"), Tab::Assistant)) {
-            DrawAssistant();
-            ImGui::EndTabItem();
-        }
-        if (tab(T("Log"), Tab::Log)) {
-            DrawLog();
-            ImGui::EndTabItem();
-        }
-        ImGui::EndTabBar();
+    DrawTabStrip();
+    // everything under the tabs scrolls as one page
+    ImGui::BeginChild("##page", ImVec2(0, 0), 0, ImGuiWindowFlags_NoBackground);
+    switch (g.tab) {
+        case Tab::Watch: DrawWatch(); break;
+        case Tab::Health: DrawHealth(); break;
+        case Tab::Faces: DrawFaces(); break;
+        case Tab::Apps: DrawApps(); break;
+        case Tab::Assistant: DrawAssistant(); break;
+        case Tab::Log: DrawLog(); break;
     }
+    ImGui::EndChild();
     g.switchTo.reset();
     ImGui::End();
     if (platform::Mobile()) UpdateTouchScroll();
