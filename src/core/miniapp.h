@@ -38,6 +38,16 @@ std::vector<File> Unpack(const Bytes& app, std::string& package);
 Bytes PackBundle(const std::vector<File>& files);
 std::vector<File> UnpackBundle(const Bytes& bundle);
 
+// What a library shows of a package: names and version from its manifests (the app's name in the
+// bundle, else its i18n "app_name"), and its icon.bin decoded to RGBA.
+struct Info {
+    std::string package, name, versionName;
+    uint32_t versionCode = 0;
+    int iconW = 0, iconH = 0;
+    std::vector<uint8_t> icon;  // RGBA, empty when there is none
+};
+bool ReadInfo(const Bytes& app, Info& out, const std::string& language = "en-US");
+
 using Texts = std::vector<std::pair<std::string, std::string>>;
 Bytes WriteI18n(const Texts& texts);
 Texts ReadI18n(const Bytes& data);

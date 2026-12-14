@@ -287,6 +287,13 @@ void RemoveFromDataFolder(const std::string& rel) {
     CallVoid(g_storage, "remove", "(Ljava/lang/String;)V", s);
     env->DeleteLocalRef(s);
 }
+void RescanDataFolder(const std::string& sub) {
+    JNIEnv* env = Env();
+    if (!env) return;
+    jstring s = env->NewStringUTF(sub.c_str());
+    CallVoid(g_storage, "rescan", "(Ljava/lang/String;)V", s);
+    env->DeleteLocalRef(s);
+}
 bool HealthConnectAvailable() { return StaticBool(g_hc, "available"); }
 bool HealthConnectGranted() { return StaticBool(g_hc, "granted"); }
 void HealthConnectAsk() { CallVoid(g_hc, "ask", "()V"); }
@@ -428,6 +435,9 @@ JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_Media_nativeOnMedia(JNIEnv* env
     if (g_ready && g_cb.onMedia) g_cb.onMedia(m);
 }
 
+JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_Storage_nativeOnRescanned(JNIEnv*, jclass, jint files) {
+    if (g_cb.onRescanned) g_cb.onRescanned(int(files));
+}
 JNIEXPORT void JNICALL Java_org_lunamoo_lunalink_Storage_nativeOnRestored(JNIEnv*, jclass, jint files) {
     if (g_ready && g_cb.onRestored) g_cb.onRestored(int(files));
 }

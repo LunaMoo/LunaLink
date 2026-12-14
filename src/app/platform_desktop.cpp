@@ -57,6 +57,9 @@ std::string DataFolder() { return ""; }
 void PickDataFolder() {}
 void SyncDataFolder() {}
 void RemoveFromDataFolder(const std::string&) {}
+void RescanDataFolder(const std::string&) {
+    if (g_cb.onRescanned) g_cb.onRescanned(0);  // the data folder is the app's own: nothing to copy
+}
 bool HealthConnectAvailable() { return false; }
 bool HealthConnectGranted() { return false; }
 void HealthConnectAsk() {}

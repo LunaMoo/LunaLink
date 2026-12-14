@@ -114,6 +114,30 @@ final class Storage {
         }, "storage").start();
     }
 
+    /** Called from native code: copies in what was added to one subfolder of the data folder (e.g. "apps"). */
+    static void rescan(String sub) {
+        new Thread(() -> {
+            int n = 0;
+            try {
+                Context c = ctx();
+                Uri u = c == null ? null : tree(c);
+                if (u != null) {
+                    synchronized (lock) {
+                        ContentResolver cr = c.getContentResolver();
+                        String root = find(cr, u, DocumentsContract.getTreeDocumentId(u), "LunaLink", false);
+                        String dir = root == null ? null : find(cr, u, root, sub, false);
+                        if (dir != null) n = restoreDir(cr, u, dir, new File(c.getFilesDir(), sub), false);
+                    }
+                }
+            } catch (Throwable t) {
+                Ble.nativeOnLog("data folder: " + t);
+            }
+            nativeOnRescanned(n);
+        }, "storage").start();
+    }
+
+    static native void nativeOnRescanned(int files);
+
     /** Called from native code when LunaLink deletes one of its files (path relative to its data folder). */
     static void remove(String rel) {
         new Thread(() -> {

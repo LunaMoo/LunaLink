@@ -858,6 +858,24 @@ static void TestMiniApp() {
     auto files = miniapp::Unpack(app, pkg);
     CHECK(pkg == "com.example.demo" && files.size() == 3 && files[0].data == bundle && files[1].data == Bytes({7, 7}));
     CHECK(miniapp::Pack(pkg, files) == app);
+
+    // what the app library shows: the name from the texts when the bundle's manifest has none
+    std::string outer = R"({"package":"com.example.demo","versionCode":7,"versionName":"1.2"})";
+    Bytes man = {0xAE, 0xB5, 0x68, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 16, 0};
+    std::string p = "com.example.demo";
+    man.insert(man.end(), p.begin(), p.end());
+    man.push_back(0);
+    man.push_back(0);  // no name
+    Bytes b2 = miniapp::PackBundle({{"manifest.json", man},
+                                    {"i18n/default", miniapp::WriteI18n({{"app_name", "Demo"}})},
+                                    {"i18n/pl-PL", miniapp::WriteI18n({{"app_name", "Demko"}})}});
+    std::vector<uint8_t> rgba(4 * 4 * 4, 200);
+    Bytes app2 = miniapp::Pack(p, {{"bundle.pkg", b2}, {"icon.bin", EncodePictureForTest("icon.bin", rgba.data(), 4, 4, true)},
+                                   {"manifest.json", Bytes(outer.begin(), outer.end())}});
+    miniapp::Info info;
+    CHECK(miniapp::ReadInfo(app2, info, "pl-PL") && info.name == "Demko" && info.versionName == "1.2" && info.versionCode == 7);
+    CHECK(info.iconW == 4 && info.icon.size() == 64);
+    CHECK(miniapp::ReadInfo(app2, info, "de-DE") && info.name == "Demo");
 }
 
 static void TestMaps() {

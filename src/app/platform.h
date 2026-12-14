@@ -40,7 +40,8 @@ struct Callbacks {
     // the watch system's own link (Glyphix, Bluetooth Classic): data and up / down
     std::function<void(const Bytes& data)> onGlyphixData;
     std::function<void(bool up)> onGlyphixState;        // a native text dialog closed with OK
-    std::function<void(int files)> onRestored;                           // data came back from the data folder
+    std::function<void(int files)> onRestored;
+    std::function<void(int files)> onRescanned;  // RescanDataFolder finished                           // data came back from the data folder
 };
 
 void Init(const Callbacks& cb);
@@ -79,6 +80,8 @@ std::string DataFolder();                   // its name, "" when none is set
 void PickDataFolder();
 void SyncDataFolder();                      // after the app changed its files
 void RemoveFromDataFolder(const std::string& rel);  // after the app deleted one (path inside DataDir)
+// Copies in files added to <data folder>/LunaLink/<sub> (newer or missing ones); Callbacks::onRescanned after.
+void RescanDataFolder(const std::string& sub);
 
 // Reads text aloud (the assistant's answers); lang "pl", "en"... or "" for the phone's language.
 void Speak(const std::string& text, const std::string& lang);

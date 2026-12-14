@@ -32,6 +32,7 @@
 #include "imgui_internal.h"
 #include "imgui_stdlib.h"
 #include "iwf.h"
+#include "miniapp.h"
 #include "texture.h"
 #include "platform.h"
 #include "session.h"
@@ -42,7 +43,7 @@ namespace {
 using platform::Device;
 using platform::LinkState;
 
-enum class Tab { Watch, Health, Faces, Assistant, Log };
+enum class Tab { Watch, Health, Faces, Apps, Assistant, Log };
 
 struct State {
     std::mutex m;  // guards the fields filled from other threads
@@ -55,6 +56,8 @@ struct State {
     int restored = -1;                  // files that came back from the data folder (-1: nothing happened)
     bool freshConnect = false;
     bool libraryChanged = false;
+    bool appsChanged = false;   // the app library on the phone changed (rescan, install)
+    int appsRescanned = -1;     // files the last data-folder rescan brought in (-1: none finished)
 
     // UI thread only
     std::unique_ptr<WatchSession> session;
@@ -92,6 +95,15 @@ struct State {
         bool tried = false;
     };
     std::map<std::string, Thumb> thumbs;
+    struct LibApp {  // a .app kept on the phone (data folder: apps/)
+        std::string file;
+        miniapp::Info info;
+        ImTextureID tex = ImTextureID(0);
+    };
+    std::vector<LibApp> appLibrary;
+    bool appLibraryRead = false;
+    std::string confirmUninstall, confirmForgetApp;  // package / file waiting for "Delete?"
+    std::string appsNote;
     std::string bigPreview;      // face shown large
     std::string confirmForget;   // library face waiting for "Delete from the phone?"
     assistant::Config aiEdit;  // the Assistant tab edits a copy; Save applies it
@@ -288,17 +300,59 @@ const State::Thumb* Thumbnail(const std::string& face) {
     return t.tex ? &t : nullptr;
 }
 
+// ---------------------------------------------------------------- app library (on the phone)
+// .app files in the data folder's apps/: the ones installed with LunaLink, and any copied there by hand.
+std::string AppsDir() { return platform::DataDir() + "apps/"; }
+
+void ReadAppLibrary() {
+    namespace fs = std::filesystem;
+    for (auto& a : g.appLibrary)
+        if (a.tex) FreeTexture(a.tex);
+    g.appLibrary.clear();
+    std::error_code ec;
+    for (auto& e : fs::directory_iterator(AppsDir(), ec)) {
+        if (e.path().extension() != ".app") continue;
+        State::LibApp a;
+        a.file = e.path().filename().string();
+        if (!miniapp::ReadInfo(ReadAll(e.path().string()), a.info, platform::Language())) continue;
+        if (!a.info.icon.empty()) a.tex = MakeTexture(a.info.icon.data(), a.info.iconW, a.info.iconH);
+        g.appLibrary.push_back(std::move(a));
+    }
+    std::sort(g.appLibrary.begin(), g.appLibrary.end(), [](auto& a, auto& b) { return a.info.name < b.info.name; });
+    g.appLibraryRead = true;
+}
+
+const State::LibApp* LibraryApp(const std::string& package) {
+    if (!g.appLibraryRead) ReadAppLibrary();
+    for (auto& a : g.appLibrary)
+        if (a.info.package == package) return &a;
+    return nullptr;
+}
+
+void ReadWatchApps(WatchSession& s) {
+    auto f = s.Request(extras::kCmdApps, extras::ListApps());
+    auto list = extras::ParseApps(f.payload);
+    std::lock_guard<std::mutex> l(g.m);
+    g.apps = list;
+    g.appsRead = true;
+}
+
 void InstallFile(const std::string& name, Bytes data) {
     std::string package = extras::AppPackageName(data);
-    if (!package.empty()) {  // a mini app package (.app)
+    if (!package.empty()) {  // a mini app package (.app): keep a copy in the library, then install
+        g.switchTo = Tab::Apps;
+        std::error_code ec;
+        std::filesystem::create_directories(AppsDir(), ec);
+        std::string file = AppsDir() + package + ".app";
+        if (name.rfind(AppsDir(), 0) != 0) {  // not already in the library
+            std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+            platform::SyncDataFolder();
+            g.appLibraryRead = false;
+        }
         auto shared = std::make_shared<Bytes>(std::move(data));
         g.session->Post(std::string(T("Installing")) + " " + package, [package, shared](WatchSession& s) {
             s.InstallApp(package, *shared);
-            auto f = s.Request(extras::kCmdApps, extras::ListApps());
-            auto list = extras::ParseApps(f.payload);
-            std::lock_guard<std::mutex> l(g.m);
-            g.apps = list;
-            g.appsRead = true;
+            ReadWatchApps(s);
         });
         return;
     }
@@ -859,45 +913,7 @@ void DrawMore(bool connected) {
     }
     ImGui::EndDisabled();
 
-    // mini apps
-    ImGui::SeparatorText(T("Apps on the watch"));
-    ImGui::BeginDisabled(!connected);
-    if (WideButton(T("Read from the watch##apps")))
-        PostV3(T("Apps on the watch"), extras::kCmdApps, extras::ListApps(), [](const Bytes& r) {
-            auto apps = extras::ParseApps(r);
-            std::lock_guard<std::mutex> l(g.m);
-            g.apps = apps;
-            g.appsRead = true;
-        });
-    if (WideButton(T("Install an app from a file (.app)"))) platform::PickFile();
-    ImGui::EndDisabled();
-    std::vector<extras::App> apps;
-    bool read;
-    {
-        std::lock_guard<std::mutex> l(g.m);
-        apps = g.apps;
-        read = g.appsRead;
-    }
-    if (read && apps.empty()) ImGui::TextDisabled("%s", T("No apps."));
-    for (size_t i = 0; i < apps.size(); ++i) {
-        ImGui::PushID(int(5000 + i));
-        ImGui::Text("%s %s  (%u KB)", apps[i].package.c_str(), apps[i].version.c_str(), apps[i].size / 1024);
-        ImGui::SameLine(ImGui::GetContentRegionAvail().x - Em() * 5);
-        ImGui::BeginDisabled(!connected);
-        if (ImGui::SmallButton(T("Uninstall"))) {
-            std::string pkg = apps[i].package;
-            g.session->Post(T("Apps on the watch"), [pkg](WatchSession& s) {
-                s.Request(extras::kCmdApps, extras::UninstallApp(pkg));
-                auto f = s.Request(extras::kCmdApps, extras::ListApps());
-                auto list = extras::ParseApps(f.payload);
-                std::lock_guard<std::mutex> l(g.m);
-                g.apps = list;
-                Log("uninstalled " + pkg);
-            });
-        }
-        ImGui::EndDisabled();
-        ImGui::PopID();
-    }
+    ImGui::TextDisabled("%s", T("Watch apps: see the Apps tab."));
 }
 
 void DrawWatch() {
@@ -1286,6 +1302,140 @@ void DrawHealth() {
 }
 
 // ---------------------------------------------------------------- Faces tab
+void DrawApps() {
+    SessionStatus st = g.session->Status();
+    bool connected = platform::BleTransport().Connected();
+    bool can = connected && !st.busy;
+    if (!g.appLibraryRead) ReadAppLibrary();
+    std::vector<extras::App> onWatch;
+    bool read;
+    {
+        std::lock_guard<std::mutex> l(g.m);
+        onWatch = g.apps;
+        read = g.appsRead;
+    }
+    if (connected && !read && !st.busy) {  // read the list once a connection is there
+        {
+            std::lock_guard<std::mutex> l(g.m);
+            g.appsRead = true;
+        }
+        g.session->Post(T("Apps on the watch"), [](WatchSession& s) { ReadWatchApps(s); });
+    }
+
+    ImGui::BeginDisabled(!can);
+    if (WideButton(T("Install an app from a file (.app)"))) platform::PickFile();
+    if (ImGui::Button(T("Refresh##apps"))) g.session->Post(T("Apps on the watch"), [](WatchSession& s) { ReadWatchApps(s); });
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button(T("Look in the folder"))) {
+        g.appsNote = T("Looking...");
+        platform::RescanDataFolder("apps");
+    }
+    if (!g.appsNote.empty()) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", g.appsNote.c_str());
+    }
+    ImGui::TextDisabled("%s", T("Apps installed from a file are kept on the phone, in the data folder's LunaLink/apps. .app files copied there show up after \"Look in the folder\"."));
+
+    float icon = Em() * 3;
+    auto row = [&](const State::LibApp* lib, const std::string& package, const std::string& version, uint32_t size) {
+        ImGui::BeginGroup();
+        if (lib && lib->tex) ImGui::Image(ImTextureRef(lib->tex), ImVec2(icon, icon));
+        else ImGui::Dummy(ImVec2(icon, icon));
+        ImGui::EndGroup();
+        ImGui::SameLine();
+        ImGui::BeginGroup();
+        ImGui::TextUnformatted(lib ? lib->info.name.c_str() : package.c_str());
+        if (size) ImGui::TextDisabled("%s  %s  %u KB", package.c_str(), version.c_str(), size / 1024);
+        else ImGui::TextDisabled("%s  %s", package.c_str(), version.c_str());
+    };
+
+    ImGui::SeparatorText(T("On the watch"));
+    if (!connected) ImGui::TextDisabled("%s", T("Connect to the watch to see its apps."));
+    else if (read && onWatch.empty() && !st.busy) ImGui::TextDisabled("%s", T("No apps."));
+    for (auto& a : onWatch) {
+        const State::LibApp* lib = LibraryApp(a.package);
+        ImGui::PushID(("w" + a.package).c_str());
+        row(lib, a.package, a.version, a.size);
+        ImGui::BeginDisabled(!can);
+        if (lib && lib->info.versionName != a.version && !lib->info.versionName.empty()) {
+            std::string label = std::string(T("Install")) + " " + lib->info.versionName;
+            if (ImGui::Button(label.c_str())) InstallFile(AppsDir() + lib->file, ReadAll(AppsDir() + lib->file));
+            ImGui::SameLine();
+        }
+        if (ImGui::Button(T("Uninstall"))) g.confirmUninstall = a.package;
+        ImGui::EndDisabled();
+        if (lib) {
+            ImGui::SameLine();
+            if (ImGui::Button(T("Save"))) platform::SaveFile(lib->file, ReadAll(AppsDir() + lib->file));
+        }
+        ImGui::EndGroup();
+        ImGui::PopID();
+    }
+
+    bool any = false;
+    for (auto& lib : g.appLibrary) {
+        bool there = std::any_of(onWatch.begin(), onWatch.end(), [&](auto& a) { return a.package == lib.info.package; });
+        if (there) continue;
+        if (!any) {
+            ImGui::SeparatorText(T("On the phone"));
+            any = true;
+        }
+        ImGui::PushID(("l" + lib.file).c_str());
+        row(&lib, lib.info.package, lib.info.versionName, 0);
+        ImGui::BeginDisabled(!can);
+        if (ImGui::Button(T("Install"))) InstallFile(AppsDir() + lib.file, ReadAll(AppsDir() + lib.file));
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button(T("Save"))) platform::SaveFile(lib.file, ReadAll(AppsDir() + lib.file));
+        ImGui::SameLine();
+        if (ImGui::Button(T("Delete"))) g.confirmForgetApp = lib.file;
+        ImGui::EndGroup();
+        ImGui::PopID();
+    }
+
+    if (!g.confirmUninstall.empty()) ImGui::OpenPopup("##uninstall");
+    if (ImGui::BeginPopupModal("##uninstall", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
+        const State::LibApp* lib = LibraryApp(g.confirmUninstall);
+        ImGui::Text("%s %s?", T("Uninstall"), lib ? lib->info.name.c_str() : g.confirmUninstall.c_str());
+        if (!lib) ImGui::TextDisabled("%s", T("It is not kept on the phone: installing it again needs its .app file."));
+        if (ImGui::Button(T("Uninstall"), ImVec2(Em() * 6, 0))) {
+            std::string pkg = g.confirmUninstall;
+            g.session->Post(std::string(T("Uninstalling")) + " " + pkg, [pkg](WatchSession& s) {
+                s.Request(extras::kCmdApps, extras::UninstallApp(pkg));
+                ReadWatchApps(s);
+                Log("uninstalled " + pkg);
+            });
+            g.confirmUninstall.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(T("Cancel"), ImVec2(Em() * 6, 0))) {
+            g.confirmUninstall.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    if (!g.confirmForgetApp.empty()) ImGui::OpenPopup("##forgetapp");
+    if (ImGui::BeginPopupModal("##forgetapp", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
+        ImGui::Text("%s %s?", T("Delete from the phone"), g.confirmForgetApp.c_str());
+        if (ImGui::Button(T("Delete"), ImVec2(Em() * 6, 0))) {
+            std::error_code ec;
+            std::filesystem::remove(AppsDir() + g.confirmForgetApp, ec);
+            platform::RemoveFromDataFolder("apps/" + g.confirmForgetApp);
+            ReadAppLibrary();
+            g.confirmForgetApp.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(T("Cancel"), ImVec2(Em() * 6, 0))) {
+            g.confirmForgetApp.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+}
+
 void DrawFaces() {
     SessionStatus st = g.session->Status();
     bool connected = platform::BleTransport().Connected();
@@ -1627,6 +1777,10 @@ void AppInit() {
         g.picked = std::make_pair(name, std::move(data));
     };
     cb.onLog = [](const std::string& s) { Log(s); };
+    cb.onRescanned = [](int files) {
+        std::lock_guard<std::mutex> l(g.m);
+        g.appsRescanned = files;
+    };
     cb.onRestored = [](int files) {
         std::lock_guard<std::mutex> l(g.m);
         g.restored = files;
@@ -1721,7 +1875,17 @@ void AppFrame() {
                 g.dataFolderNote = g.restored > 0 ? std::to_string(g.restored) + " " + T("files restored from the folder.") : "";
                 g.restored = -1;
             }
+            if (g.appsRescanned >= 0) {
+                g.appsNote = std::to_string(g.appsRescanned) + " " + T("new files");
+                g.appsRescanned = -1;
+                g.appsChanged = true;
+            }
+            if (g.appsChanged) {
+                g.appsChanged = false;
+                g.appLibraryRead = false;
+            }
             if (g.libraryChanged) {
+                g.appLibraryRead = false;  // a restore also brings apps back
                 g.libraryChanged = false;
                 for (auto& [k, t] : g.thumbs)
                     if (t.tex) FreeTexture(t.tex);
@@ -1730,6 +1894,10 @@ void AppFrame() {
             }
         }
         if (fresh) {
+            {
+                std::lock_guard<std::mutex> l(g.m);
+                g.appsRead = false;  // the Apps tab reads the list again
+            }
             if (g.tab == Tab::Watch) g.switchTo = Tab::Health;
             g.companion->OnConnected();
             if (g.watchAppsOn && !g.lastAddress.empty()) platform::GlyphixOpen(g.lastAddress);
@@ -1766,6 +1934,10 @@ void AppFrame() {
         }
         if (tab(T("Faces"), Tab::Faces)) {
             DrawFaces();
+            ImGui::EndTabItem();
+        }
+        if (tab(T("Apps"), Tab::Apps)) {
+            DrawApps();
             ImGui::EndTabItem();
         }
         if (tab(T("Assistant"), Tab::Assistant)) {

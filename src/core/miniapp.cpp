@@ -3,6 +3,10 @@
 #include <algorithm>
 #include <stdexcept>
 
+#include <nlohmann/json.hpp>
+
+#include "iwf.h"
+
 namespace ll::miniapp {
 
 namespace {
@@ -158,6 +162,70 @@ Texts ReadI18n(const Bytes& d) {
         out.push_back({std::string(k.begin(), k.end()), std::string(v.begin(), v.end())});
     }
     return out;
+}
+
+bool ReadInfo(const Bytes& app, Info& out, const std::string& language) {
+    out = Info();
+    std::vector<File> files;
+    try {
+        files = Unpack(app, out.package);
+    } catch (const std::exception&) {
+        return false;
+    }
+    std::vector<File> bundle;
+    for (auto& f : files) {
+        if (f.name == "manifest.json") {
+            auto j = nlohmann::json::parse(f.data.begin(), f.data.end(), nullptr, false);
+            if (j.is_object()) {
+                out.versionName = j.value("versionName", "");
+                out.versionCode = j.value("versionCode", 0u);
+            }
+        } else if (f.name == "icon.bin") {
+            Picture p;
+            if (DecodePicture(f.data, p)) {
+                out.iconW = p.w;
+                out.iconH = p.h;
+                out.icon = std::move(p.rgba);
+            }
+        } else if (f.name == "bundle.pkg") {
+            try {
+                bundle = UnpackBundle(f.data);
+            } catch (const std::exception&) {
+            }
+        }
+    }
+    // the bundle's manifest: AE B5 68 01, u32, productID u16, vendorID u16, versionCode u32, then u16-length
+    // strings: package, name, versionName, icon
+    for (auto& f : bundle)
+        if (f.name == "manifest.json" && f.data.size() > 18) {
+            size_t o = 16;
+            std::string strings[2];
+            for (auto& str : strings) {
+                if (o + 2 > f.data.size()) break;
+                size_t n = f.data[o] | size_t(f.data[o + 1]) << 8;
+                if (o + 2 + n > f.data.size()) break;
+                str.assign(f.data.begin() + o + 2, f.data.begin() + o + 2 + n);
+                o += 2 + n;
+            }
+            out.name = strings[1];
+        }
+    if (out.name.empty()) {  // the name comes from the texts: the user's language, English, the default
+        std::string base = language.substr(0, 2);
+        int best = -1;
+        for (auto& f : bundle) {
+            if (f.name.rfind("i18n/", 0) != 0) continue;
+            std::string loc = f.name.substr(5);
+            int rank = loc == language ? 4 : loc.substr(0, 2) == base ? 3 : loc == "en-US" ? 2 : loc == "default" ? 1 : 0;
+            if (rank <= best) continue;
+            try {
+                for (auto& [k, v] : ReadI18n(f.data))
+                    if (k == "app_name" && !v.empty()) out.name = v, best = rank;
+            } catch (const std::exception&) {
+            }
+        }
+    }
+    if (out.name.empty()) out.name = out.package;
+    return !out.package.empty();
 }
 
 }  // namespace ll::miniapp
