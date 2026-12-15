@@ -858,7 +858,16 @@ static void TestMonitorFrames() {
 static void TestMonitorAccepted() {
     CHECK(monitor::Accepted(monitor::Spo2(true, false, 90), {0x03, 0x44}));        // zeros cut
     CHECK(monitor::Accepted(monitor::Spo2(true, false, 90), {0x03, 0x44, 0x00, 0x00}));
-    CHECK(monitor::Accepted(monitor::NoiseCmd({}), {0x03, 0xE5, 0x01}));            // as realme Link got
+    CHECK(monitor::Accepted(monitor::NoiseCmd({}), {0x03, 0xE5, 0x01}));
+    {  // noise: the start is in seconds since midnight (realme Link logged 29518 for 08:11:58), steps in minutes
+        health::Reply r;
+        r.type = health::Noise;
+        r.items = 2;
+        r.head = FromHex("00 EA 07 0C 0F 08 12 3A 4E 73 00 00");
+        r.data = FromHex("00 2E 05 35");
+        auto d = health::Decode(r);
+        CHECK(d["start"] == 491 && d["samples"][0][0] == 491 && d["samples"][1][0] == 496 && d["samples"][1][1] == 0x35);
+    }            // as realme Link got
     CHECK(!monitor::Accepted(monitor::StressCmd({}), {0x03, 0x45, 0x01}));
     CHECK(!monitor::Accepted(monitor::StressCmd({}), {0x03, 0x44}));
 }

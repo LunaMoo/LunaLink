@@ -102,7 +102,10 @@ json Decode(const Reply& r) {
         case Stress:
         case Hrv:  // minutes
             return {{"start", U16(h, 4)}, {"unit", "min"}, {"samples", Series(r.data, U16(h, 4), r.items)}};
-        case Noise: return {{"start", U16(h, 8)}, {"unit", "min"}, {"samples", Series(r.data, U16(h, 8), r.items)}};
+        case Noise: {  // the start is in seconds (realme Link's log: "start time:29518" = 08:11:58), steps in minutes
+            int start = U16(h, 8) / 60;
+            return {{"start", start}, {"unit", "min"}, {"v", 2}, {"samples", Series(r.data, start, r.items)}};
+        }
         case Activity: {
             if (h.size() < 28) return nullptr;
             int start = U16(h, 5), step = h[7];
@@ -143,7 +146,28 @@ json Store::Load(const std::string& date) const {
     std::ifstream f(fs::path(dir_) / (date + ".json"));
     if (!f) return json::object();
     json j = json::parse(f, nullptr, false);
-    return j.is_object() ? j : json::object();
+    if (!j.is_object()) return json::object();
+    // noise saved before 2026-12-15 took its start (seconds) for minutes: decode it again from the raw reply
+    if (auto raw = j.value("raw", json::object()); raw.contains("0b") && j.contains("noise") && !j["noise"].contains("v")) {
+        auto& x = raw["0b"];
+        std::string hex = x.value("hex", "");
+        Bytes all;
+        for (size_t i = 0; i + 1 < hex.size();) {
+            while (i < hex.size() && hex[i] == ' ') ++i;
+            if (i + 1 >= hex.size()) break;
+            all.push_back(uint8_t(std::stoi(hex.substr(i, 2), nullptr, 16)));
+            i += 2;
+        }
+        size_t head = std::min<size_t>(x.value("head", 0), all.size());
+        Reply r;
+        r.type = Noise;
+        r.items = uint16_t(x.value("items", 0));
+        r.head.assign(all.begin(), all.begin() + head);
+        r.data.assign(all.begin() + head, all.end());
+        json d = Decode(r);
+        if (!d.is_null()) j["noise"] = d;
+    }
+    return j;
 }
 
 void Store::Put(const Reply& r) {
