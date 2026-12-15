@@ -114,10 +114,11 @@ struct State {
     // the watch's measuring and alerts. LunaLink cannot read them from the watch, so it sends only the ones
     // changed here (set bits); the others stay as the watch (or realme Link) has them.
     struct Monitor {
-        enum : unsigned { kHr = 1, kSpo2 = 2, kStress = 4, kNoise = 8 };
+        enum : unsigned { kHr = 1, kSpo2 = 2, kStress = 4, kNoise = 8, kMove = 16, kWater = 32 };
         unsigned set = 0;
         monitor::HeartRate hr;
         bool spo2 = true, spo2Alert = false, stress = true, noise = true;
+        monitor::Reminder move{true, 8, 21, true}, water{true, 8, 21, true};
         int spo2Low = 85;
     } mon;
     // world clock (sent on every connection and when changed)
@@ -210,6 +211,13 @@ void LoadSettings() {
         g.mon.spo2Low = m.value("spo2Low", 85);
         g.mon.stress = m.value("stress", true);
         g.mon.noise = m.value("noise", true);
+        for (auto [key, r] : {std::pair{"move", &g.mon.move}, std::pair{"water", &g.mon.water}})
+            if (auto x = m.value(key, nlohmann::json()); x.is_object()) {
+                r->on = x.value("on", true);
+                r->from = x.value("from", 8);
+                r->to = x.value("to", 21);
+                r->quietAtNoon = x.value("quiet", true);
+            }
     }
     nlohmann::json aj = j.value("assistant", nlohmann::json::object());
     g.aiEdit = assistant::Config::FromJson(aj);
@@ -231,7 +239,9 @@ void SaveSettingsFile() {
                                      {"hrHighAlert", g.mon.hr.highAlert}, {"hrLowAlert", g.mon.hr.lowAlert},
                                      {"hrHigh", g.mon.hr.high}, {"hrLow", g.mon.hr.low}, {"spo2", g.mon.spo2},
                                      {"spo2Alert", g.mon.spo2Alert}, {"spo2Low", g.mon.spo2Low},
-                                     {"stress", g.mon.stress}, {"noise", g.mon.noise}}}};
+                                     {"stress", g.mon.stress}, {"noise", g.mon.noise},
+                                     {"move", {{"on", g.mon.move.on}, {"from", g.mon.move.from}, {"to", g.mon.move.to}, {"quiet", g.mon.move.quietAtNoon}}},
+                                     {"water", {{"on", g.mon.water.on}, {"from", g.mon.water.from}, {"to", g.mon.water.to}, {"quiet", g.mon.water.quietAtNoon}}}}}};
     nlohmann::json wc = nlohmann::json::array();
     for (auto& c : g.cities)
         wc.push_back({{"name", c.name}, {"offset", c.offsetMinutes}, {"riseH", c.sunriseH}, {"riseM", c.sunriseM},
@@ -1206,6 +1216,8 @@ void ApplyMonitor(WatchSession& s, const decltype(g.mon)& m) {
     if (m.set & m.kSpo2) send("SpO2 settings", monitor::Spo2(m.spo2, m.spo2Alert, m.spo2Low));
     if (m.set & m.kStress) send("stress settings", monitor::Stress(m.stress));
     if (m.set & m.kNoise) send("noise settings", monitor::Noise(m.noise));
+    if (m.set & m.kMove) send("move reminder", monitor::MoveReminder(m.move));
+    if (m.set & m.kWater) send("water reminder", monitor::WaterReminder(m.water));
     Log("measuring settings sent");
 }
 
@@ -1256,9 +1268,26 @@ void DrawMonitor(bool connected) {
     }
     changed |= MonitorBox(T("Measure stress all day"), g.mon.stress, g.mon.kStress);
     changed |= MonitorBox(T("Measure noise"), g.mon.noise, g.mon.kNoise);
+    // reminders: on / off, the hours, and quiet over lunch
+    auto reminder = [&](const char* label, monitor::Reminder& r, unsigned bit, const char* id) {
+        changed |= MonitorBox(label, r.on, bit);
+        if (!(g.mon.set & bit) || !r.on) return;
+        ImGui::PushID(id);
+        ImGui::Indent();
+        int span[2] = {r.from, r.to};
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::SliderInt2("##hours", span, 0, 23, T("%d:00"))) {
+            r.from = std::min(span[0], span[1]);
+            r.to = std::max(span[0], span[1]);
+            changed = true;
+        }
+        changed |= ImGui::Checkbox(T("Quiet from 12:00 to 14:00"), &r.quietAtNoon);
+        ImGui::Unindent();
+        ImGui::PopID();
+    };
+    reminder(T("Remind me to move"), g.mon.move, g.mon.kMove, "move");
+    reminder(T("Remind me to drink water"), g.mon.water, g.mon.kWater, "water");
     ImGui::EndDisabled();
-    if (g.mon.set & (g.mon.kSpo2 | g.mon.kStress | g.mon.kNoise))
-        Hint(T("Switching SpO2, stress and noise on is not confirmed yet (realme Link was only seen switching them off). If the watch still does not measure them, switch them on in realme Link once and send its log."));
     if (g.mon.set && ImGui::SmallButton(T("Leave all to the watch"))) {
         g.mon.set = 0;
         SaveSettings();

@@ -222,6 +222,7 @@ before. realme Link's frames when switching each on (log 2026-12-15):
 | stress (SET_PRESSURE) | `03 45 AA 09 00 12 00 AA FE 0F 00 50 00 01 50` |
 | noise (SET_V3_NOISE; answered `03 E5 01`) | `03 E5 AA 07 00 13 00 AA 54 00 FE 0F` |
 | walk reminder | `03 60 01 08 00 15 00 FF 0F 00 01 0C 00 0E 00` (08:00-21:00, quiet 12:00-14:00) |
+| water reminder (sent by realme Link on connection) | `03 47 01 64 00 08 00 15 00 FF 00 01 01 0C 00 0E 00` |
 | quick replies to calls on | `05 07 AA` |
 
 `02 B6` (GET_ALL_HEALTH_SWITCH_STATE) answered the same bytes in every log, before and after changes, so it does

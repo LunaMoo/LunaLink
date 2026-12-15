@@ -26,6 +26,17 @@ Bytes HeartRateCmd(const HeartRate& h);
 Bytes Spo2(bool on, bool lowAlert = false, int lowValue = 85);
 Bytes Stress(bool on);
 Bytes Noise(bool on);
+// Reminders to move (03 60) and to drink (03 47), between two hours, every day, optionally quiet at
+// 12:00-14:00. realme Link's frames (log 2026-12-15); the bytes not exposed here are copied as they were:
+//   03 60 on 01/00 | from h m | to h m | FF on / FE off | 0F 00 | quiet 01/00 | 0C 00 0E 00
+//   03 47 on 01/00 | 64 00 | from h m | to h m | FF 00 01 | quiet 01/00 | 0C 00 0E 00
+struct Reminder {
+    bool on = false;
+    int from = 8, to = 21;  // hours
+    bool quietAtNoon = true;
+};
+Bytes MoveReminder(const Reminder& r);
+Bytes WaterReminder(const Reminder& r);
 // The watch's answer says it took the setting.
 bool Accepted(const Bytes& command, const Bytes& reply);
 

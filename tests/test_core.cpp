@@ -825,6 +825,12 @@ static void TestMonitorFrames() {
     hr.low = 50;
     CHECK(monitor::HeartRateCmd(hr) == Bytes({0x03, 0x63, 0xAA, 0x01, 0xAA, 0xAA, 0x8C, 0x32, 0x00, 0x00, 0x17, 0x3B}));
     CHECK(extras::QuickRepliesOn(true) == Bytes({0x05, 0x07, 0xAA}));
+    monitor::Reminder move;
+    CHECK(monitor::MoveReminder(move) == FromHex("03 60 00 08 00 15 00 FE 0F 00 01 0C 00 0E 00"));  // realme, off
+    move.on = true;
+    CHECK(monitor::MoveReminder(move) == FromHex("03 60 01 08 00 15 00 FF 0F 00 01 0C 00 0E 00"));  // realme, on
+    monitor::Reminder water{true, 8, 21, true};
+    CHECK(monitor::WaterReminder(water) == FromHex("03 47 01 64 00 08 00 15 00 FF 00 01 01 0C 00 0E 00"));
 }
 
 static void TestMonitorAccepted() {

@@ -29,6 +29,20 @@ Bytes Noise(bool on) {
     return {0x03, 0xE5, OnOff(on), 0x07, 0x00, 0x13, 0x00, 0xAA, 0x54, 0x00, 0xFE, 0x0F};
 }
 
+namespace {
+uint8_t Hour(int h) { return uint8_t(std::clamp(h, 0, 23)); }
+}  // namespace
+
+Bytes MoveReminder(const Reminder& r) {
+    return {0x03, 0x60, uint8_t(r.on ? 1 : 0), Hour(r.from), 0x00, Hour(r.to), 0x00, uint8_t(r.on ? 0xFF : 0xFE),
+            0x0F, 0x00, uint8_t(r.quietAtNoon ? 1 : 0), 0x0C, 0x00, 0x0E, 0x00};
+}
+
+Bytes WaterReminder(const Reminder& r) {
+    return {0x03, 0x47, uint8_t(r.on ? 1 : 0), 0x64, 0x00, Hour(r.from), 0x00, Hour(r.to), 0x00, 0xFF, 0x00, 0x01,
+            uint8_t(r.quietAtNoon ? 1 : 0), 0x0C, 0x00, 0x0E, 0x00};
+}
+
 bool Accepted(const Bytes& command, const Bytes& reply) {
     if (reply.size() < 2 || command.size() < 2 || reply[0] != command[0] || reply[1] != command[1]) return false;
     // the reply's trailing zeros may be cut; the noise setting is answered 01 (as to realme Link, 2026-12-13)
