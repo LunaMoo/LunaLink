@@ -672,15 +672,39 @@ static void TestWeather() {
 }
 
 static void TestMonitor() {
-    // realme Link's frames (logs of 2026-12-14 and 2026-12-15): AA on, 55 off
+    // realme Link's frames (logs of 2026-12-14 and 2026-12-15), each from a setting changed there
     monitor::HeartRate h;
     h.monitoring = true; h.highAlert = false; h.lowAlert = false; h.high = 100; h.low = 40;
     CHECK(monitor::HeartRateCmd(h) == FromHex("03 63 AA 01 55 55 64 28 00 00 17 3B"));
-    h.monitoring = false; h.highAlert = true; h.lowAlert = true; h.high = 140; h.low = 50;
-    CHECK(monitor::HeartRateCmd(h) == FromHex("03 63 55 01 AA AA 8C 32 00 00 17 3B"));
-    CHECK(monitor::Spo2(false, true, 85) == FromHex("03 44 55 00 00 17 3B AA 55 01"));
-    CHECK(monitor::Stress(false) == FromHex("03 45 55 09 00 12 00 AA FE 0F 00 50 00 01 50"));
-    CHECK(monitor::Noise(false) == FromHex("03 E5 55 07 00 13 00 AA 54 00 FE 0F"));
+    h.highAlert = true; h.lowAlert = true; h.high = 140; h.low = 45;
+    CHECK(monitor::HeartRateCmd(h) == FromHex("03 63 AA 01 AA AA 8C 2D 00 00 17 3B"));
+    CHECK(monitor::Spo2(true, true, 80) == FromHex("03 44 AA 00 00 17 3B AA 50 01"));
+    CHECK(monitor::Spo2(true, false, 80) == FromHex("03 44 AA 00 00 17 3B 55 50 01"));
+    monitor::Stress st{true, true, 9, 18, monitor::kEveryDay, 15};
+    CHECK(monitor::StressCmd(st) == FromHex("03 45 AA 09 00 12 00 AA FE 0F 00 50 00 01 50"));
+    // 11:00-17:00, every 30 min, Monday Tuesday Wednesday Friday Saturday
+    st = {true, true, 11, 17, uint8_t(monitor::DayBit(0) | monitor::DayBit(1) | monitor::DayBit(2) | monitor::DayBit(4) | monitor::DayBit(5)), 30};
+    CHECK(monitor::StressCmd(st) == FromHex("03 45 AA 0B 00 11 00 AA 6E 1E 00 50 00 01 50"));
+    st.alert = false;
+    CHECK(monitor::StressCmd(st) == FromHex("03 45 AA 0B 00 11 00 55 6E 1E 00 50 00 01 50"));
+    monitor::Noise n{true, true, 84, 7, 19, monitor::kEveryDay, 15};
+    CHECK(monitor::NoiseCmd(n) == FromHex("03 E5 AA 07 00 13 00 AA 54 00 FE 0F"));
+    // 80 dB, 06:00-20:00, every 30 min, Monday Wednesday Thursday Saturday Sunday
+    n = {true, true, 80, 6, 20, uint8_t(monitor::DayBit(0) | monitor::DayBit(2) | monitor::DayBit(3) | monitor::DayBit(5) | monitor::DayBit(6)), 30};
+    CHECK(monitor::NoiseCmd(n) == FromHex("03 E5 AA 06 00 14 00 AA 50 00 DA 1E"));
+    n.alert = false;
+    CHECK(monitor::NoiseCmd(n) == FromHex("03 E5 AA 06 00 14 00 55 50 00 DA 1E"));
+    monitor::Water w;  // realme Link's defaults, off
+    w.every = 15;
+    CHECK(monitor::WaterCmd(w) == FromHex("03 60 00 08 00 15 00 FE 0F 00 01 0C 00 0E 00"));
+    // on, 10:00-23:00 every day but Friday, every hour, quiet 08:00-13:00
+    w = {true, 10, 23, uint8_t(monitor::kEveryDay & ~monitor::DayBit(4)), 60, true, 8, 13};
+    CHECK(monitor::WaterCmd(w) == FromHex("03 60 01 0A 00 17 00 DF 3C 00 01 08 00 0D 00"));
+    monitor::Move mv{true, 8, 21, true};
+    CHECK(monitor::MoveCmd(mv) == FromHex("03 47 01 64 00 08 00 15 00 FF 00 01 01 0C 00 0E 00"));
+    CHECK(monitor::CycleReminderCmd({true, 3, 3, 20, 0}) == FromHex("03 42 03 03 14 00 03 03 03 AA AA"));
+    CHECK(monitor::CycleReminderCmd({true, 1, 2, 19, 59}) == FromHex("03 42 01 02 13 3B 03 03 01 AA AA"));
+    CHECK(monitor::CycleReminderCmd({false, 1, 2, 19, 59}) == FromHex("03 42 01 02 13 3B 03 03 01 55 55"));
     CHECK(monitor::Accepted(FromHex("03 45 55"), FromHex("03 45 00 00 00")));
     CHECK(!monitor::Accepted(FromHex("03 45 55"), FromHex("03 45 01 00 00")));
 }
@@ -815,32 +839,15 @@ static void TestPgf() {
 }
 
 static void TestMonitorFrames() {
-    // realme Link, 2026-12-15, switching each on
-    CHECK(monitor::Spo2(true, true, 85) == Bytes({0x03, 0x44, 0xAA, 0x00, 0x00, 0x17, 0x3B, 0xAA, 0x55, 0x01}));
-    CHECK(monitor::Stress(true) == Bytes({0x03, 0x45, 0xAA, 0x09, 0x00, 0x12, 0x00, 0xAA, 0xFE, 0x0F, 0x00, 0x50, 0x00, 0x01, 0x50}));
-    CHECK(monitor::Noise(true) == Bytes({0x03, 0xE5, 0xAA, 0x07, 0x00, 0x13, 0x00, 0xAA, 0x54, 0x00, 0xFE, 0x0F}));
-    monitor::HeartRate hr;
-    hr.monitoring = hr.highAlert = hr.lowAlert = true;
-    hr.high = 140;
-    hr.low = 50;
-    CHECK(monitor::HeartRateCmd(hr) == Bytes({0x03, 0x63, 0xAA, 0x01, 0xAA, 0xAA, 0x8C, 0x32, 0x00, 0x00, 0x17, 0x3B}));
     CHECK(extras::QuickRepliesOn(true) == Bytes({0x05, 0x07, 0xAA}));
-    monitor::Reminder move;
-    CHECK(monitor::MoveReminder(move) == FromHex("03 60 00 08 00 15 00 FE 0F 00 01 0C 00 0E 00"));  // realme, off
-    move.on = true;
-    CHECK(monitor::MoveReminder(move) == FromHex("03 60 01 08 00 15 00 FF 0F 00 01 0C 00 0E 00"));  // realme, on
-    CHECK(monitor::CycleReminderCmd({3, 3, 20, 0}) == FromHex("03 42 03 03 14 00 03 03 03 AA AA"));   // realme Link
-    CHECK(monitor::CycleReminderCmd({1, 2, 19, 59}) == FromHex("03 42 01 02 13 3B 03 03 01 AA AA"));
-    monitor::Reminder water{true, 8, 21, true};
-    CHECK(monitor::WaterReminder(water) == FromHex("03 47 01 64 00 08 00 15 00 FF 00 01 01 0C 00 0E 00"));
 }
 
 static void TestMonitorAccepted() {
     CHECK(monitor::Accepted(monitor::Spo2(true, false, 90), {0x03, 0x44}));        // zeros cut
     CHECK(monitor::Accepted(monitor::Spo2(true, false, 90), {0x03, 0x44, 0x00, 0x00}));
-    CHECK(monitor::Accepted(monitor::Noise(true), {0x03, 0xE5, 0x01}));            // as realme Link got
-    CHECK(!monitor::Accepted(monitor::Stress(true), {0x03, 0x45, 0x01}));
-    CHECK(!monitor::Accepted(monitor::Stress(true), {0x03, 0x44}));
+    CHECK(monitor::Accepted(monitor::NoiseCmd({}), {0x03, 0xE5, 0x01}));            // as realme Link got
+    CHECK(!monitor::Accepted(monitor::StressCmd({}), {0x03, 0x45, 0x01}));
+    CHECK(!monitor::Accepted(monitor::StressCmd({}), {0x03, 0x44}));
 }
 
 static void TestMusicControl() {

@@ -117,8 +117,11 @@ struct State {
         enum : unsigned { kHr = 1, kSpo2 = 2, kStress = 4, kNoise = 8, kMove = 16, kWater = 32, kCycle = 64 };
         unsigned set = 0;
         monitor::HeartRate hr;
-        bool spo2 = true, spo2Alert = false, stress = true, noise = true;
-        monitor::Reminder move{true, 8, 21, true}, water{true, 8, 21, true};
+        bool spo2 = true, spo2Alert = false;
+        monitor::Stress stress;
+        monitor::Noise noise;
+        monitor::Water water;
+        monitor::Move move;
         monitor::CycleReminder cycle;
         int spo2Low = 85;
     } mon;
@@ -210,22 +213,41 @@ void LoadSettings() {
         g.mon.spo2 = m.value("spo2", true);
         g.mon.spo2Alert = m.value("spo2Alert", false);
         g.mon.spo2Low = m.value("spo2Low", 85);
-        g.mon.stress = m.value("stress", true);
-        g.mon.noise = m.value("noise", true);
+        // stress / noise were plain switches before 2026-12-15
+        auto window = [&](const char* key, auto& x) -> nlohmann::json {
+            auto j = m.value(key, nlohmann::json());
+            if (j.is_boolean()) x.on = j.get<bool>();
+            return j.is_object() ? j : nlohmann::json::object();
+        };
+        if (auto j = window("stress", g.mon.stress); !j.empty()) {
+            auto& x = g.mon.stress;
+            x.on = j.value("on", true); x.alert = j.value("alert", false); x.from = j.value("from", 9); x.to = j.value("to", 18);
+            x.days = j.value("days", 0xFE); x.every = j.value("every", 15);
+        }
+        if (auto j = window("noise", g.mon.noise); !j.empty()) {
+            auto& x = g.mon.noise;
+            x.on = j.value("on", true); x.alert = j.value("alert", false); x.dB = j.value("dB", 84); x.from = j.value("from", 7);
+            x.to = j.value("to", 19); x.days = j.value("days", 0xFE); x.every = j.value("every", 15);
+        }
         if (auto c = m.value("cycle", nlohmann::json()); c.is_object()) {
+            g.mon.cycle.on = c.value("on", true);
             g.mon.cycle.periodDays = c.value("period", 3);
             g.mon.cycle.ovulationDays = c.value("ovulation", 3);
             g.mon.cycle.hour = c.value("h", 20);
             g.mon.cycle.minute = c.value("m", 0);
         }
-        for (auto [key, r] : {std::pair{"move", &g.mon.move}, std::pair{"water", &g.mon.water}})
-            if (auto x = m.value(key, nlohmann::json()); x.is_object()) {
-                r->on = x.value("on", true);
-                r->from = x.value("from", 8);
-                r->to = x.value("to", 21);
-                r->quietAtNoon = x.value("quiet", true);
-            }
-    }
+        if (auto j = m.value("water", nlohmann::json()); j.is_object()) {
+            auto& x = g.mon.water;
+            x.on = j.value("on", false); x.from = j.value("from", 8); x.to = j.value("to", 21); x.days = j.value("days", 0xFE);
+            x.every = j.value("every", 60); x.quiet = j.value("quiet", true); x.quietFrom = j.value("quietFrom", 12);
+            x.quietTo = j.value("quietTo", 14);
+        }
+        if (auto j = m.value("move", nlohmann::json()); j.is_object()) {
+            auto& x = g.mon.move;
+            x.on = j.value("on", false); x.from = j.value("from", 8); x.to = j.value("to", 21); x.quietAtNoon = j.value("quiet", true);
+        }
+        // the water and move switches had their frames swapped before 2026-12-15: ask again
+        if (!m.contains("v")) g.mon.set &= ~unsigned(State::Monitor::kMove | State::Monitor::kWater);
     nlohmann::json aj = j.value("assistant", nlohmann::json::object());
     g.aiEdit = assistant::Config::FromJson(aj);
     if (!aj.contains("speechLanguage")) g.aiEdit.speechLanguage = platform::Language();
@@ -246,10 +268,12 @@ void SaveSettingsFile() {
                                      {"hrHighAlert", g.mon.hr.highAlert}, {"hrLowAlert", g.mon.hr.lowAlert},
                                      {"hrHigh", g.mon.hr.high}, {"hrLow", g.mon.hr.low}, {"spo2", g.mon.spo2},
                                      {"spo2Alert", g.mon.spo2Alert}, {"spo2Low", g.mon.spo2Low},
-                                     {"stress", g.mon.stress}, {"noise", g.mon.noise},
+                                     {"v", 2},
+                                     {"stress", {{"on", g.mon.stress.on}, {"alert", g.mon.stress.alert}, {"from", g.mon.stress.from}, {"to", g.mon.stress.to}, {"days", g.mon.stress.days}, {"every", g.mon.stress.every}}},
+                                     {"noise", {{"on", g.mon.noise.on}, {"alert", g.mon.noise.alert}, {"dB", g.mon.noise.dB}, {"from", g.mon.noise.from}, {"to", g.mon.noise.to}, {"days", g.mon.noise.days}, {"every", g.mon.noise.every}}},
+                                     {"water", {{"on", g.mon.water.on}, {"from", g.mon.water.from}, {"to", g.mon.water.to}, {"days", g.mon.water.days}, {"every", g.mon.water.every}, {"quiet", g.mon.water.quiet}, {"quietFrom", g.mon.water.quietFrom}, {"quietTo", g.mon.water.quietTo}}},
                                      {"move", {{"on", g.mon.move.on}, {"from", g.mon.move.from}, {"to", g.mon.move.to}, {"quiet", g.mon.move.quietAtNoon}}},
-                                     {"cycle", {{"period", g.mon.cycle.periodDays}, {"ovulation", g.mon.cycle.ovulationDays}, {"h", g.mon.cycle.hour}, {"m", g.mon.cycle.minute}}},
-                                     {"water", {{"on", g.mon.water.on}, {"from", g.mon.water.from}, {"to", g.mon.water.to}, {"quiet", g.mon.water.quietAtNoon}}}}}};
+                                     {"cycle", {{"on", g.mon.cycle.on}, {"period", g.mon.cycle.periodDays}, {"ovulation", g.mon.cycle.ovulationDays}, {"h", g.mon.cycle.hour}, {"m", g.mon.cycle.minute}}}}}};
     nlohmann::json wc = nlohmann::json::array();
     for (auto& c : g.cities)
         wc.push_back({{"name", c.name}, {"offset", c.offsetMinutes}, {"riseH", c.sunriseH}, {"riseM", c.sunriseM},
@@ -1222,10 +1246,10 @@ void ApplyMonitor(WatchSession& s, const decltype(g.mon)& m) {
     // only what was changed in LunaLink: the rest stays as the watch has it
     if (m.set & m.kHr) send("heart rate settings", monitor::HeartRateCmd(m.hr));
     if (m.set & m.kSpo2) send("SpO2 settings", monitor::Spo2(m.spo2, m.spo2Alert, m.spo2Low));
-    if (m.set & m.kStress) send("stress settings", monitor::Stress(m.stress));
-    if (m.set & m.kNoise) send("noise settings", monitor::Noise(m.noise));
-    if (m.set & m.kMove) send("move reminder", monitor::MoveReminder(m.move));
-    if (m.set & m.kWater) send("water reminder", monitor::WaterReminder(m.water));
+    if (m.set & m.kStress) send("stress settings", monitor::StressCmd(m.stress));
+    if (m.set & m.kNoise) send("noise settings", monitor::NoiseCmd(m.noise));
+    if (m.set & m.kMove) send("move reminder", monitor::MoveCmd(m.move));
+    if (m.set & m.kWater) send("water reminder", monitor::WaterCmd(m.water));
     if (m.set & m.kCycle) send("cycle reminders", monitor::CycleReminderCmd(m.cycle));
     Log("measuring settings sent");
 }
@@ -1275,37 +1299,83 @@ void DrawMonitor(bool connected) {
             changed |= ImGui::SliderInt("##spo2", &g.mon.spo2Low, 80, 95, T("below %d %%"));
         }
     }
-    changed |= MonitorBox(T("Measure stress all day"), g.mon.stress, g.mon.kStress);
-    changed |= MonitorBox(T("Measure noise"), g.mon.noise, g.mon.kNoise);
-    // reminders: on / off, the hours, and quiet over lunch
-    auto reminder = [&](const char* label, monitor::Reminder& r, unsigned bit, const char* id) {
-        changed |= MonitorBox(label, r.on, bit);
-        if (!(g.mon.set & bit) || !r.on) return;
-        ImGui::PushID(id);
-        ImGui::Indent();
-        int span[2] = {r.from, r.to};
+    // helpers for the alerts' hours, days and repeat
+    auto hours = [&](const char* id, int& from, int& to) {
+        int span[2] = {from, to};
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::SliderInt2("##hours", span, 0, 23, T("%d:00"))) {
-            r.from = std::min(span[0], span[1]);
-            r.to = std::max(span[0], span[1]);
+        if (ImGui::SliderInt2(id, span, 0, 23, T("%d:00"))) {
+            from = std::min(span[0], span[1]);
+            to = std::max(span[0], span[1]);
             changed = true;
         }
-        changed |= ImGui::Checkbox(T("Quiet from 12:00 to 14:00"), &r.quietAtNoon);
-        ImGui::Unindent();
-        ImGui::PopID();
     };
-    reminder(T("Remind me to move"), g.mon.move, g.mon.kMove, "move");
-    reminder(T("Remind me to drink water"), g.mon.water, g.mon.kWater, "water");
-    // cycle reminders: no switch of their own, so a box decides whether LunaLink sends them
-    bool cycle = g.mon.set & g.mon.kCycle;
-    if (ImGui::Checkbox(T("Cycle reminders from LunaLink"), &cycle)) {
-        g.mon.set = cycle ? g.mon.set | g.mon.kCycle : g.mon.set & ~unsigned(g.mon.kCycle);
-        changed = cycle;
-        SaveSettings();
+    auto days = [&](uint8_t& mask) {
+        static const char* names[7] = {"Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"};
+        for (int d = 0; d < 7; ++d) {
+            if (d) ImGui::SameLine();
+            bool on = mask & monitor::DayBit(d);
+            ImGui::PushID(d);
+            if (ImGui::Checkbox(T(names[d]), &on)) {
+                mask = on ? uint8_t(mask | monitor::DayBit(d)) : uint8_t(mask & ~monitor::DayBit(d));
+                changed = true;
+            }
+            ImGui::PopID();
+        }
+    };
+    auto every = [&](const char* id, int& minutes) {
+        static const int choices[] = {15, 30, 60, 90, 120, 150};
+        ImGui::SetNextItemWidth(-1);
+        std::string now = std::to_string(minutes) + " min";
+        if (ImGui::BeginCombo(id, (std::string(T("every")) + " " + now).c_str())) {
+            for (int c : choices)
+                if (ImGui::Selectable((std::to_string(c) + " min").c_str(), c == minutes)) minutes = c, changed = true;
+            ImGui::EndCombo();
+        }
+    };
+    auto section = [&](unsigned bit, bool on, const char* id) {
+        return (g.mon.set & bit) && on ? (ImGui::PushID(id), ImGui::Indent(), true) : false;
+    };
+    auto end = [] { ImGui::Unindent(); ImGui::PopID(); };
+
+    changed |= MonitorBox(T("Measure stress all day"), g.mon.stress.on, g.mon.kStress);
+    if (section(g.mon.kStress, g.mon.stress.on, "stress")) {
+        changed |= ImGui::Checkbox(T("Remind me when stress is high (80 or more)"), &g.mon.stress.alert);
+        if (g.mon.stress.alert) {
+            hours("##h", g.mon.stress.from, g.mon.stress.to);
+            every("##e", g.mon.stress.every);
+            days(g.mon.stress.days);
+        }
+        end();
     }
-    if (cycle) {
-        ImGui::PushID("cycle");
-        ImGui::Indent();
+    changed |= MonitorBox(T("Measure noise"), g.mon.noise.on, g.mon.kNoise);
+    if (section(g.mon.kNoise, g.mon.noise.on, "noise")) {
+        changed |= ImGui::Checkbox(T("Alert on loud surroundings"), &g.mon.noise.alert);
+        if (g.mon.noise.alert) {
+            ImGui::SetNextItemWidth(-1);
+            changed |= ImGui::SliderInt("##db", &g.mon.noise.dB, 70, 100, T("above %d dB"));
+            hours("##h", g.mon.noise.from, g.mon.noise.to);
+            every("##e", g.mon.noise.every);
+            days(g.mon.noise.days);
+        }
+        end();
+    }
+    changed |= MonitorBox(T("Remind me to drink water"), g.mon.water.on, g.mon.kWater);
+    if (section(g.mon.kWater, g.mon.water.on, "water")) {
+        hours("##h", g.mon.water.from, g.mon.water.to);
+        every("##e", g.mon.water.every);
+        days(g.mon.water.days);
+        changed |= ImGui::Checkbox(T("Do not disturb"), &g.mon.water.quiet);
+        if (g.mon.water.quiet) hours("##q", g.mon.water.quietFrom, g.mon.water.quietTo);
+        end();
+    }
+    changed |= MonitorBox(T("Remind me to move"), g.mon.move.on, g.mon.kMove);
+    if (section(g.mon.kMove, g.mon.move.on, "move")) {
+        hours("##h", g.mon.move.from, g.mon.move.to);
+        changed |= ImGui::Checkbox(T("Quiet from 12:00 to 14:00"), &g.mon.move.quietAtNoon);
+        end();
+    }
+    changed |= MonitorBox(T("Cycle reminders"), g.mon.cycle.on, g.mon.kCycle);
+    if (section(g.mon.kCycle, g.mon.cycle.on, "cycle")) {
         auto& c = g.mon.cycle;
         ImGui::SetNextItemWidth(-1);
         changed |= ImGui::SliderInt("##period", &c.periodDays, 0, 7, T("period: %d day(s) before"));
@@ -1316,8 +1386,7 @@ void DrawMonitor(bool connected) {
         ImGui::SetNextItemWidth(-1);
         changed |= ImGui::SliderInt("##minute", &c.minute, 0, 59, T("and %02d min"));
         Hint(T("The cycle itself (its length, the last period) comes from realme Link for now."));
-        ImGui::Unindent();
-        ImGui::PopID();
+        end();
     }
     ImGui::EndDisabled();
     if (g.mon.set && ImGui::SmallButton(T("Leave all to the watch"))) {

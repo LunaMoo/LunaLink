@@ -5,9 +5,10 @@
 namespace ll::monitor {
 
 namespace {
-// AA on, 55 off, as the watch's other switches (realme Link switching each on, log 2026-12-15; read the other
-// way round before, which switched off whatever LunaLink showed on)
 uint8_t OnOff(bool on) { return on ? 0xAA : 0x55; }
+uint8_t Hour(int h) { return uint8_t(std::clamp(h, 0, 23)); }
+uint8_t Minutes(int m) { return uint8_t(std::clamp(m, 1, 255)); }
+uint8_t Days(uint8_t d) { return uint8_t(d & 0xFE); }
 }  // namespace
 
 Bytes HeartRateCmd(const HeartRate& h) {
@@ -19,33 +20,30 @@ Bytes Spo2(bool on, bool lowAlert, int lowValue) {
     return {0x03, 0x44, OnOff(on), 0x00, 0x00, 0x17, 0x3B, OnOff(lowAlert), uint8_t(std::clamp(lowValue, 70, 99)), 0x01};
 }
 
-// realme Link's own frames when its switches are flipped (log 2026-12-15, SET_PRESSURE / SET_V3_NOISE); only the
-// third byte changes. The rest (a 09:00-18:00 and a 07:00-19:00 window, AA, FE 0F, 50 / 54) is copied as it is.
-Bytes Stress(bool on) {
-    return {0x03, 0x45, OnOff(on), 0x09, 0x00, 0x12, 0x00, 0xAA, 0xFE, 0x0F, 0x00, 0x50, 0x00, 0x01, 0x50};
+Bytes StressCmd(const Stress& s) {
+    return {0x03, 0x45, OnOff(s.on), Hour(s.from), 0x00, Hour(s.to), 0x00, OnOff(s.alert), Days(s.days),
+            Minutes(s.every), 0x00, 0x50, 0x00, 0x01, 0x50};
 }
 
-Bytes Noise(bool on) {
-    return {0x03, 0xE5, OnOff(on), 0x07, 0x00, 0x13, 0x00, 0xAA, 0x54, 0x00, 0xFE, 0x0F};
+Bytes NoiseCmd(const Noise& n) {
+    return {0x03, 0xE5, OnOff(n.on), Hour(n.from), 0x00, Hour(n.to), 0x00, OnOff(n.alert),
+            uint8_t(std::clamp(n.dB, 60, 120)), 0x00, Days(n.days), Minutes(n.every)};
 }
 
-namespace {
-uint8_t Hour(int h) { return uint8_t(std::clamp(h, 0, 23)); }
-}  // namespace
-
-Bytes MoveReminder(const Reminder& r) {
-    return {0x03, 0x60, uint8_t(r.on ? 1 : 0), Hour(r.from), 0x00, Hour(r.to), 0x00, uint8_t(r.on ? 0xFF : 0xFE),
-            0x0F, 0x00, uint8_t(r.quietAtNoon ? 1 : 0), 0x0C, 0x00, 0x0E, 0x00};
+Bytes WaterCmd(const Water& w) {
+    return {0x03, 0x60, uint8_t(w.on ? 1 : 0), Hour(w.from), 0x00, Hour(w.to), 0x00,
+            uint8_t(Days(w.days) | (w.on ? 1 : 0)), Minutes(w.every), 0x00, uint8_t(w.quiet ? 1 : 0),
+            Hour(w.quietFrom), 0x00, Hour(w.quietTo), 0x00};
 }
 
-Bytes WaterReminder(const Reminder& r) {
-    return {0x03, 0x47, uint8_t(r.on ? 1 : 0), 0x64, 0x00, Hour(r.from), 0x00, Hour(r.to), 0x00, 0xFF, 0x00, 0x01,
-            uint8_t(r.quietAtNoon ? 1 : 0), 0x0C, 0x00, 0x0E, 0x00};
+Bytes MoveCmd(const Move& m) {
+    return {0x03, 0x47, uint8_t(m.on ? 1 : 0), 0x64, 0x00, Hour(m.from), 0x00, Hour(m.to), 0x00, 0xFF, 0x00, 0x01,
+            uint8_t(m.quietAtNoon ? 1 : 0), 0x0C, 0x00, 0x0E, 0x00};
 }
 
 Bytes CycleReminderCmd(const CycleReminder& c) {
     uint8_t p = uint8_t(std::clamp(c.periodDays, 0, 7)), o = uint8_t(std::clamp(c.ovulationDays, 0, 7));
-    return {0x03, 0x42, p, o, Hour(c.hour), uint8_t(std::clamp(c.minute, 0, 59)), 0x03, 0x03, p, 0xAA, 0xAA};
+    return {0x03, 0x42, p, o, Hour(c.hour), uint8_t(std::clamp(c.minute, 0, 59)), 0x03, 0x03, p, OnOff(c.on), OnOff(c.on)};
 }
 
 bool Accepted(const Bytes& command, const Bytes& reply) {

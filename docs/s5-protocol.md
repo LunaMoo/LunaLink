@@ -228,3 +228,21 @@ before. realme Link's frames when switching each on (log 2026-12-15):
 
 `02 B6` (GET_ALL_HEALTH_SWITCH_STATE) answered the same bytes in every log, before and after changes, so it does
 not tell the switches' state. Workout auto-detection (`02 EA` / `03 49`) is AA on as well.
+
+### Alerts and reminders (realme Link, log of 2026-12-15, each setting changed in turn)
+
+AA is on, 55 off. Days are a mask with bit 1 = Monday ... bit 7 = Sunday (FE = every day).
+
+| Frame | Layout |
+|---|---|
+| `03 63` heart rate | monitoring, 01, high alert, low alert, high bpm, low bpm, 00 00 17 3B |
+| `03 44` SpO2 | on, 00 00 17 3B, low alert, low %, 01 |
+| `03 45` stress | on, from h m, to h m, alert, days, every (min), 00 50 00 01 50 |
+| `03 E5` noise | on, from h m, to h m, alert, dB, 00, days, every (min) |
+| `03 60` drink water (SET_DRINK_WATER_REMINDER) | on 01/00, from h m, to h m, days with bit 0 = on, every (min), 00, quiet 01/00, quiet from h m, quiet to h m |
+| `03 47` move (SET_WALK_REMINDER) | on 01/00, 64 00, from h m, to h m, FF 00 01, quiet 01/00, 0C 00 0E 00 |
+| `03 42` cycle (SET_MENSTRUATION_REMIND) | period days, ovulation days, h, m, 03 03, period days, AA AA on / 55 55 off |
+
+Examples: `03 E5 AA 06 00 14 00 AA 50 00 DA 1E` = noise alert above 80 dB, 06:00-20:00, every 30 min,
+Mon Wed Thu Sat Sun; `03 60 01 0A 00 17 00 DF 3C 00 01 08 00 0D 00` = drink water 10:00-23:00 every hour,
+every day but Friday, quiet 08:00-13:00.
