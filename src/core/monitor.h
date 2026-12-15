@@ -36,6 +36,14 @@ struct Reminder {
     bool quietAtNoon = true;
 };
 Bytes MoveReminder(const Reminder& r);
+// Cycle reminders (03 42, SET_MENSTRUATION_REMIND): days before the period and before ovulation, and the time.
+//   03 42 period days | ovulation days | hour | minute | 03 03 | period days again | AA AA
+// realme Link, 2026-12-15: 3, 3, 20:00 -> 03 42 03 03 14 00 03 03 03 AA AA; 1, 2, 19:59 -> 03 42 01 02 13 3B 03 03 01 AA AA.
+// The unchanged bytes are copied; switching the reminders off has not been seen.
+struct CycleReminder {
+    int periodDays = 3, ovulationDays = 3, hour = 20, minute = 0;
+};
+Bytes CycleReminderCmd(const CycleReminder& c);
 Bytes WaterReminder(const Reminder& r);
 // The watch's answer says it took the setting.
 bool Accepted(const Bytes& command, const Bytes& reply);

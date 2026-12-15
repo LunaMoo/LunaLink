@@ -114,11 +114,12 @@ struct State {
     // the watch's measuring and alerts. LunaLink cannot read them from the watch, so it sends only the ones
     // changed here (set bits); the others stay as the watch (or realme Link) has them.
     struct Monitor {
-        enum : unsigned { kHr = 1, kSpo2 = 2, kStress = 4, kNoise = 8, kMove = 16, kWater = 32 };
+        enum : unsigned { kHr = 1, kSpo2 = 2, kStress = 4, kNoise = 8, kMove = 16, kWater = 32, kCycle = 64 };
         unsigned set = 0;
         monitor::HeartRate hr;
         bool spo2 = true, spo2Alert = false, stress = true, noise = true;
         monitor::Reminder move{true, 8, 21, true}, water{true, 8, 21, true};
+        monitor::CycleReminder cycle;
         int spo2Low = 85;
     } mon;
     // world clock (sent on every connection and when changed)
@@ -211,6 +212,12 @@ void LoadSettings() {
         g.mon.spo2Low = m.value("spo2Low", 85);
         g.mon.stress = m.value("stress", true);
         g.mon.noise = m.value("noise", true);
+        if (auto c = m.value("cycle", nlohmann::json()); c.is_object()) {
+            g.mon.cycle.periodDays = c.value("period", 3);
+            g.mon.cycle.ovulationDays = c.value("ovulation", 3);
+            g.mon.cycle.hour = c.value("h", 20);
+            g.mon.cycle.minute = c.value("m", 0);
+        }
         for (auto [key, r] : {std::pair{"move", &g.mon.move}, std::pair{"water", &g.mon.water}})
             if (auto x = m.value(key, nlohmann::json()); x.is_object()) {
                 r->on = x.value("on", true);
@@ -241,6 +248,7 @@ void SaveSettingsFile() {
                                      {"spo2Alert", g.mon.spo2Alert}, {"spo2Low", g.mon.spo2Low},
                                      {"stress", g.mon.stress}, {"noise", g.mon.noise},
                                      {"move", {{"on", g.mon.move.on}, {"from", g.mon.move.from}, {"to", g.mon.move.to}, {"quiet", g.mon.move.quietAtNoon}}},
+                                     {"cycle", {{"period", g.mon.cycle.periodDays}, {"ovulation", g.mon.cycle.ovulationDays}, {"h", g.mon.cycle.hour}, {"m", g.mon.cycle.minute}}},
                                      {"water", {{"on", g.mon.water.on}, {"from", g.mon.water.from}, {"to", g.mon.water.to}, {"quiet", g.mon.water.quietAtNoon}}}}}};
     nlohmann::json wc = nlohmann::json::array();
     for (auto& c : g.cities)
@@ -1218,6 +1226,7 @@ void ApplyMonitor(WatchSession& s, const decltype(g.mon)& m) {
     if (m.set & m.kNoise) send("noise settings", monitor::Noise(m.noise));
     if (m.set & m.kMove) send("move reminder", monitor::MoveReminder(m.move));
     if (m.set & m.kWater) send("water reminder", monitor::WaterReminder(m.water));
+    if (m.set & m.kCycle) send("cycle reminders", monitor::CycleReminderCmd(m.cycle));
     Log("measuring settings sent");
 }
 
@@ -1287,6 +1296,29 @@ void DrawMonitor(bool connected) {
     };
     reminder(T("Remind me to move"), g.mon.move, g.mon.kMove, "move");
     reminder(T("Remind me to drink water"), g.mon.water, g.mon.kWater, "water");
+    // cycle reminders: no switch of their own, so a box decides whether LunaLink sends them
+    bool cycle = g.mon.set & g.mon.kCycle;
+    if (ImGui::Checkbox(T("Cycle reminders from LunaLink"), &cycle)) {
+        g.mon.set = cycle ? g.mon.set | g.mon.kCycle : g.mon.set & ~unsigned(g.mon.kCycle);
+        changed = cycle;
+        SaveSettings();
+    }
+    if (cycle) {
+        ImGui::PushID("cycle");
+        ImGui::Indent();
+        auto& c = g.mon.cycle;
+        ImGui::SetNextItemWidth(-1);
+        changed |= ImGui::SliderInt("##period", &c.periodDays, 0, 7, T("period: %d day(s) before"));
+        ImGui::SetNextItemWidth(-1);
+        changed |= ImGui::SliderInt("##ovulation", &c.ovulationDays, 0, 7, T("ovulation: %d day(s) before"));
+        ImGui::SetNextItemWidth(-1);
+        changed |= ImGui::SliderInt("##hour", &c.hour, 0, 23, T("at %02d h"));
+        ImGui::SetNextItemWidth(-1);
+        changed |= ImGui::SliderInt("##minute", &c.minute, 0, 59, T("and %02d min"));
+        Hint(T("The cycle itself (its length, the last period) comes from realme Link for now."));
+        ImGui::Unindent();
+        ImGui::PopID();
+    }
     ImGui::EndDisabled();
     if (g.mon.set && ImGui::SmallButton(T("Leave all to the watch"))) {
         g.mon.set = 0;

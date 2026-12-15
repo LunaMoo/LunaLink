@@ -222,6 +222,7 @@ before. realme Link's frames when switching each on (log 2026-12-15):
 | stress (SET_PRESSURE) | `03 45 AA 09 00 12 00 AA FE 0F 00 50 00 01 50` |
 | noise (SET_V3_NOISE; answered `03 E5 01`) | `03 E5 AA 07 00 13 00 AA 54 00 FE 0F` |
 | walk reminder | `03 60 01 08 00 15 00 FF 0F 00 01 0C 00 0E 00` (08:00-21:00, quiet 12:00-14:00) |
+| cycle reminders: period 1 day before, ovulation 2 days before, 19:59 | `03 42 01 02 13 3B 03 03 01 AA AA` |
 | water reminder (sent by realme Link on connection) | `03 47 01 64 00 08 00 15 00 FF 00 01 01 0C 00 0E 00` |
 | quick replies to calls on | `05 07 AA` |
 

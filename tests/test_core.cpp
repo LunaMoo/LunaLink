@@ -829,6 +829,8 @@ static void TestMonitorFrames() {
     CHECK(monitor::MoveReminder(move) == FromHex("03 60 00 08 00 15 00 FE 0F 00 01 0C 00 0E 00"));  // realme, off
     move.on = true;
     CHECK(monitor::MoveReminder(move) == FromHex("03 60 01 08 00 15 00 FF 0F 00 01 0C 00 0E 00"));  // realme, on
+    CHECK(monitor::CycleReminderCmd({3, 3, 20, 0}) == FromHex("03 42 03 03 14 00 03 03 03 AA AA"));   // realme Link
+    CHECK(monitor::CycleReminderCmd({1, 2, 19, 59}) == FromHex("03 42 01 02 13 3B 03 03 01 AA AA"));
     monitor::Reminder water{true, 8, 21, true};
     CHECK(monitor::WaterReminder(water) == FromHex("03 47 01 64 00 08 00 15 00 FF 00 01 01 0C 00 0E 00"));
 }

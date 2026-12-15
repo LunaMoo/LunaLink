@@ -43,6 +43,11 @@ Bytes WaterReminder(const Reminder& r) {
             uint8_t(r.quietAtNoon ? 1 : 0), 0x0C, 0x00, 0x0E, 0x00};
 }
 
+Bytes CycleReminderCmd(const CycleReminder& c) {
+    uint8_t p = uint8_t(std::clamp(c.periodDays, 0, 7)), o = uint8_t(std::clamp(c.ovulationDays, 0, 7));
+    return {0x03, 0x42, p, o, Hour(c.hour), uint8_t(std::clamp(c.minute, 0, 59)), 0x03, 0x03, p, 0xAA, 0xAA};
+}
+
 bool Accepted(const Bytes& command, const Bytes& reply) {
     if (reply.size() < 2 || command.size() < 2 || reply[0] != command[0] || reply[1] != command[1]) return false;
     // the reply's trailing zeros may be cut; the noise setting is answered 01 (as to realme Link, 2026-12-13)
