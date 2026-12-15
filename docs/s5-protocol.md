@@ -247,6 +247,7 @@ AA is on, 55 off. Days are a mask with bit 1 = Monday ... bit 7 = Sunday (FE = e
 | `03 24` heart rate zones (sent after the profile) | max = 220 - age; 60 70 90 % of it, max, 50 60 70 80 90 % (rounded down), 14 01 01 00 00 17 3B |
 | `03 03` step goal (SET_SPORT_GOAL) | 00, steps u32, 6 x 00, stand-up goal, 01 |
 | `03 43` other goals (SET_CALORIE_DISTANCE_GOAL) | kcal u32, 5000 u32, training seconds u32, FA 00 0E 06, stand-up goal, 00 |
+| `03 11` units (SET_UINT) | length, weight, temperature (1 metric / 2 imperial), 4B 08 01 00 00 01 01 00 00, length again |
 
 Examples: `03 E5 AA 06 00 14 00 AA 50 00 DA 1E` = noise alert above 80 dB, 06:00-20:00, every 30 min,
 Mon Wed Thu Sat Sun; `03 60 01 0A 00 17 00 DF 3C 00 01 08 00 0D 00` = drink water 10:00-23:00 every hour,

@@ -16,6 +16,8 @@
 //   03 24 heart rate zones from the age, max = 220 - age: 60 70 90 % | max | 50 60 70 80 90 % | 14 01 01 00 00 17 3B
 //   03 03 00 | steps u32 | 8 x 00 | stand goal | 01                                           (SET_SPORT_GOAL)
 //   03 43 kcal u32 | 5000 u32 | training seconds u32 | FA 00 0E 06 | stand goal | 00        (SET_CALORIE_DISTANCE_GOAL)
+//   03 11 length | weight | temperature (1 metric / 2 imperial each) | 4B 08 01 00 00 01 01 00 00 | length again
+//          units (SET_UINT); realme Link: 01 01 01 ... 01 metric, 02 02 02 ... 02 imperial (log 2026-12-15_4)
 //   The watch answers with the same two bytes and zeros.
 #pragma once
 #include "bytes.h"
@@ -96,6 +98,11 @@ struct Goals {
 };
 Bytes StepGoalCmd(const Goals& g);
 Bytes CalorieGoalCmd(const Goals& g);
+
+struct Units {
+    bool miles = false, pounds = false, fahrenheit = false;
+};
+Bytes UnitsCmd(const Units& u);
 
 // The watch's answer says it took the setting.
 bool Accepted(const Bytes& command, const Bytes& reply);

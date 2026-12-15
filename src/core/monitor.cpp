@@ -105,6 +105,12 @@ Bytes CalorieGoalCmd(const Goals& g) {
     return b;
 }
 
+Bytes UnitsCmd(const Units& u) {
+    uint8_t len = u.miles ? 2 : 1;
+    return {0x03, 0x11, len, uint8_t(u.pounds ? 2 : 1), uint8_t(u.fahrenheit ? 2 : 1), 0x4B, 0x08, 0x01, 0x00, 0x00,
+            0x01, 0x01, 0x00, 0x00, len};
+}
+
 bool Accepted(const Bytes& command, const Bytes& reply) {
     if (reply.size() < 2 || command.size() < 2 || reply[0] != command[0] || reply[1] != command[1]) return false;
     // the reply's trailing zeros may be cut; the noise setting is answered 01 (as to realme Link, 2026-12-13)

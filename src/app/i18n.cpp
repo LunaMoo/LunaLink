@@ -116,6 +116,8 @@ const Table kPolish = {
     {"%d days between periods", "%d dni między miesiączkami"},
     {"First day of the last period", "Pierwszy dzień ostatniej miesiączki (dzień, miesiąc, rok)"},
     {"Today", "Dziś"},
+    {"Set the units on the watch", "Ustawiaj jednostki na zegarku"},
+    {"miles", "mile"},
     {"You and your goals", "Ty i Twoje cele"},
     {"The watch works out calories, distance and heart rate zones from these.", "Z tych danych zegarek liczy kalorie, dystans i strefy tętna."},
     {"Send my profile to the watch", "Wysyłaj mój profil do zegarka"},

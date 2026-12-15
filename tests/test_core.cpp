@@ -716,6 +716,8 @@ static void TestMonitor() {
     CHECK(monitor::CalorieGoalCmd(go) == FromHex("03 43 C2 01 00 00 88 13 00 00 8C 0A 00 00 FA 00 0E 06 0C 00"));
     CHECK(monitor::CycleCmd({true, 6, 29, 2026, 3, 2}) == FromHex("03 41 AA 06 1D EA 07 03 02 0E 05 05 01 55"));
     CHECK(monitor::CycleCmd({false, 6, 29, 2026, 3, 2})[2] == 0x55);
+    CHECK(monitor::UnitsCmd({}) == FromHex("03 11 01 01 01 4B 08 01 00 00 01 01 00 00 01"));
+    CHECK(monitor::UnitsCmd({true, true, true}) == FromHex("03 11 02 02 02 4B 08 01 00 00 01 01 00 00 02"));
     CHECK(monitor::Accepted(FromHex("03 45 55"), FromHex("03 45 00 00 00")));
     CHECK(!monitor::Accepted(FromHex("03 45 55"), FromHex("03 45 01 00 00")));
 }

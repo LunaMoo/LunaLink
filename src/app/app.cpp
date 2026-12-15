@@ -114,7 +114,7 @@ struct State {
     // the watch's measuring and alerts. LunaLink cannot read them from the watch, so it sends only the ones
     // changed here (set bits); the others stay as the watch (or realme Link) has them.
     struct Monitor {
-        enum : unsigned { kHr = 1, kSpo2 = 2, kStress = 4, kNoise = 8, kMove = 16, kWater = 32, kCycle = 64, kProfile = 128, kGoals = 256, kCycleData = 512 };
+        enum : unsigned { kHr = 1, kSpo2 = 2, kStress = 4, kNoise = 8, kMove = 16, kWater = 32, kCycle = 64, kProfile = 128, kGoals = 256, kCycleData = 512, kUnits = 1024 };
         unsigned set = 0;
         monitor::HeartRate hr;
         bool spo2 = true, spo2Alert = false;
@@ -126,6 +126,7 @@ struct State {
         monitor::Cycle cycleData;
         monitor::Profile profile;
         monitor::Goals goals;
+        monitor::Units units;
         int spo2Low = 85;
     } mon;
     // world clock (sent on every connection and when changed)
@@ -258,6 +259,8 @@ void LoadSettings() {
             auto& x = g.mon.goals;
             x.steps = j.value("steps", 8000); x.kcal = j.value("kcal", 300); x.trainingMin = j.value("min", 30); x.stand = j.value("stand", 8);
         }
+        if (auto j = m.value("units", nlohmann::json()); j.is_object())
+            g.mon.units = {j.value("mi", false), j.value("lb", false), j.value("F", false)};
         if (auto j = m.value("cycleData", nlohmann::json()); j.is_object()) {
             auto& x = g.mon.cycleData;
             x.on = j.value("on", true); x.periodDays = j.value("period", 5); x.cycleDays = j.value("cycle", 28);
@@ -292,6 +295,7 @@ void SaveSettingsFile() {
                                      {"water", {{"on", g.mon.water.on}, {"from", g.mon.water.from}, {"to", g.mon.water.to}, {"days", g.mon.water.days}, {"every", g.mon.water.every}, {"quiet", g.mon.water.quiet}, {"quietFrom", g.mon.water.quietFrom}, {"quietTo", g.mon.water.quietTo}}},
                                      {"move", {{"on", g.mon.move.on}, {"from", g.mon.move.from}, {"to", g.mon.move.to}, {"quiet", g.mon.move.quietAtNoon}}},
                                      {"profile", {{"cm", g.mon.profile.heightCm}, {"kg", g.mon.profile.weightKg}, {"woman", g.mon.profile.woman}, {"y", g.mon.profile.year}, {"m", g.mon.profile.month}, {"d", g.mon.profile.day}}},
+                                     {"units", {{"mi", g.mon.units.miles}, {"lb", g.mon.units.pounds}, {"F", g.mon.units.fahrenheit}}},
                                      {"goals", {{"steps", g.mon.goals.steps}, {"kcal", g.mon.goals.kcal}, {"min", g.mon.goals.trainingMin}, {"stand", g.mon.goals.stand}}},
                                      {"cycleData", {{"on", g.mon.cycleData.on}, {"period", g.mon.cycleData.periodDays}, {"cycle", g.mon.cycleData.cycleDays}, {"y", g.mon.cycleData.year}, {"m", g.mon.cycleData.month}, {"d", g.mon.cycleData.day}}},
                                      {"cycle", {{"on", g.mon.cycle.on}, {"period", g.mon.cycle.periodDays}, {"ovulation", g.mon.cycle.ovulationDays}, {"h", g.mon.cycle.hour}, {"m", g.mon.cycle.minute}}}}}};
@@ -1279,6 +1283,7 @@ void ApplyMonitor(WatchSession& s, const decltype(g.mon)& m) {
         send("profile", monitor::UserInfoCmd(m.profile, uint32_t(t)));
         send("heart rate zones", monitor::HeartZonesCmd(monitor::Age(m.profile, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday)));
     }
+    if (m.set & m.kUnits) send("units", monitor::UnitsCmd(m.units));
     if (m.set & m.kGoals) {
         send("calorie and training goals", monitor::CalorieGoalCmd(m.goals));
         send("step goal", monitor::StepGoalCmd(m.goals));
@@ -1380,6 +1385,28 @@ void DrawProfile(bool connected) {
         if (ImGui::SliderInt("##min", &o.trainingMin, 5, 180, T("training %d min"))) o.trainingMin = o.trainingMin / 5 * 5, changed = true;
         ImGui::SetNextItemWidth(-1);
         changed |= ImGui::SliderInt("##stand", &o.stand, 1, 16, T("stand up %d times"));
+        ImGui::Unindent();
+    }
+    bool units = g.mon.set & g.mon.kUnits;
+    if (ImGui::Checkbox(T("Set the units on the watch"), &units)) {
+        g.mon.set = units ? g.mon.set | g.mon.kUnits : g.mon.set & ~unsigned(g.mon.kUnits);
+        changed = true;
+    }
+    if (units) {
+        auto& u = g.mon.units;
+        auto pick = [&](const char* id, bool& second, const char* a, const char* b) {
+            int v = second ? 1 : 0;
+            ImGui::PushID(id);
+            changed |= ImGui::RadioButton(a, &v, 0);
+            ImGui::SameLine();
+            changed |= ImGui::RadioButton(b, &v, 1);
+            ImGui::PopID();
+            second = v == 1;
+        };
+        ImGui::Indent();
+        pick("len", u.miles, "km", T("miles"));
+        pick("kg", u.pounds, "kg", "lb");
+        pick("temp", u.fahrenheit, "°C", "°F");
         ImGui::Unindent();
     }
     ImGui::EndDisabled();
