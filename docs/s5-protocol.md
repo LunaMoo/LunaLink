@@ -242,7 +242,13 @@ AA is on, 55 off. Days are a mask with bit 1 = Monday ... bit 7 = Sunday (FE = e
 | `03 60` drink water (SET_DRINK_WATER_REMINDER) | on 01/00, from h m, to h m, days with bit 0 = on, every (min), 00, quiet 01/00, quiet from h m, quiet to h m |
 | `03 47` move (SET_WALK_REMINDER) | on 01/00, 64 00, from h m, to h m, FF 00 01, quiet 01/00, 0C 00 0E 00 |
 | `03 42` cycle (SET_MENSTRUATION_REMIND) | period days, ovulation days, h, m, 03 03, period days, AA AA on / 55 55 off |
+| `03 41` cycle (SET_MENSTRUATION) | AA on / 55 off, period days, cycle days, first day of the last period (year u16, month, day), 0E 05 05 01 55 |
+| `03 10` profile (SET_USER_INFO) | height cm, weight kg x100 u16, 0 man / 1 woman, birthday (year u16, month, day), unix time u32, 01 |
+| `03 24` heart rate zones (sent after the profile) | max = 220 - age; 60 70 90 % of it, max, 50 60 70 80 90 % (rounded down), 14 01 01 00 00 17 3B |
+| `03 03` step goal (SET_SPORT_GOAL) | 00, steps u32, 6 x 00, stand-up goal, 01 |
+| `03 43` other goals (SET_CALORIE_DISTANCE_GOAL) | kcal u32, 5000 u32, training seconds u32, FA 00 0E 06, stand-up goal, 00 |
 
 Examples: `03 E5 AA 06 00 14 00 AA 50 00 DA 1E` = noise alert above 80 dB, 06:00-20:00, every 30 min,
 Mon Wed Thu Sat Sun; `03 60 01 0A 00 17 00 DF 3C 00 01 08 00 0D 00` = drink water 10:00-23:00 every hour,
-every day but Friday, quiet 08:00-13:00.
+every day but Friday, quiet 08:00-13:00. A made-up profile, 170 cm, 70.5 kg, woman, born 1990-05-20:
+`03 10 AA 8A 1B 01 C6 07 05 14 <time> 01`.

@@ -46,6 +46,65 @@ Bytes CycleReminderCmd(const CycleReminder& c) {
     return {0x03, 0x42, p, o, Hour(c.hour), uint8_t(std::clamp(c.minute, 0, 59)), 0x03, 0x03, p, OnOff(c.on), OnOff(c.on)};
 }
 
+namespace {
+void U16(Bytes& b, int v) { b.push_back(uint8_t(v)); b.push_back(uint8_t(v >> 8)); }
+void U32(Bytes& b, uint32_t v) { for (int i = 0; i < 4; ++i) b.push_back(uint8_t(v >> (8 * i))); }
+}  // namespace
+
+Bytes CycleCmd(const Cycle& c) {
+    Bytes b{0x03, 0x41, OnOff(c.on), uint8_t(std::clamp(c.periodDays, 1, 15)), uint8_t(std::clamp(c.cycleDays, 15, 60))};
+    U16(b, c.year);
+    b.push_back(uint8_t(c.month));
+    b.push_back(uint8_t(c.day));
+    for (uint8_t x : {0x0E, 0x05, 0x05, 0x01, 0x55}) b.push_back(x);
+    return b;
+}
+
+int Age(const Profile& p, int year, int month, int day) {
+    int age = year - p.year;
+    if (month < p.month || (month == p.month && day < p.day)) --age;
+    return std::clamp(age, 1, 120);
+}
+
+Bytes UserInfoCmd(const Profile& p, uint32_t unixTime) {
+    Bytes b{0x03, 0x10, uint8_t(std::clamp(p.heightCm, 50, 250))};
+    U16(b, int(std::clamp(p.weightKg, 20.0, 300.0) * 100 + 0.5));
+    b.push_back(p.woman ? 1 : 0);
+    U16(b, p.year);
+    b.push_back(uint8_t(p.month));
+    b.push_back(uint8_t(p.day));
+    U32(b, unixTime);
+    b.push_back(0x01);
+    return b;
+}
+
+Bytes HeartZonesCmd(int age) {
+    int max = 220 - std::clamp(age, 1, 120);
+    auto z = [&](int pct) { return uint8_t(max * pct / 100); };
+    return {0x03, 0x24, z(60), z(70), z(90), uint8_t(max), z(50), z(60), z(70), z(80), z(90),
+            0x14, 0x01, 0x01, 0x00, 0x00, 0x17, 0x3B};
+}
+
+Bytes StepGoalCmd(const Goals& g) {
+    Bytes b{0x03, 0x03, 0x00};
+    U32(b, uint32_t(std::clamp(g.steps, 1000, 100000)));
+    b.insert(b.end(), 6, 0);
+    b.push_back(uint8_t(std::clamp(g.stand, 1, 24)));
+    b.push_back(0x01);
+    return b;
+}
+
+Bytes CalorieGoalCmd(const Goals& g) {
+    Bytes b{0x03, 0x43};
+    U32(b, uint32_t(std::clamp(g.kcal, 50, 5000)));
+    U32(b, 5000);
+    U32(b, uint32_t(std::clamp(g.trainingMin, 5, 600) * 60));
+    for (uint8_t x : {0xFA, 0x00, 0x0E, 0x06}) b.push_back(x);
+    b.push_back(uint8_t(std::clamp(g.stand, 1, 24)));
+    b.push_back(0x00);
+    return b;
+}
+
 bool Accepted(const Bytes& command, const Bytes& reply) {
     if (reply.size() < 2 || command.size() < 2 || reply[0] != command[0] || reply[1] != command[1]) return false;
     // the reply's trailing zeros may be cut; the noise setting is answered 01 (as to realme Link, 2026-12-13)

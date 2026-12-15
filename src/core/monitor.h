@@ -10,6 +10,12 @@
 //          water (SET_DRINK_WATER_REMINDER)
 //   03 47 on 01/00 | 64 00 | from h m | to h m | FF 00 01 | quiet 01/00 | 0C 00 0E 00    move (SET_WALK_REMINDER)
 //   03 42 period days | ovulation days | h | m | 03 03 | period days | AA AA on / 55 55 off   cycle reminders
+//   03 41 AA/55 | period days | cycle days | last period year u16 m d | 0E 05 05 01 55   cycle (SET_MENSTRUATION)
+// Profile and goals (realme Link, log of 2026-12-15_3):
+//   03 10 height cm | weight kg x100 u16 | 0 man / 1 woman | birth year u16 m d | unix time u32 | 01   (SET_USER_INFO)
+//   03 24 heart rate zones from the age, max = 220 - age: 60 70 90 % | max | 50 60 70 80 90 % | 14 01 01 00 00 17 3B
+//   03 03 00 | steps u32 | 8 x 00 | stand goal | 01                                           (SET_SPORT_GOAL)
+//   03 43 kcal u32 | 5000 u32 | training seconds u32 | FA 00 0E 06 | stand goal | 00        (SET_CALORIE_DISTANCE_GOAL)
 //   The watch answers with the same two bytes and zeros.
 #pragma once
 #include "bytes.h"
@@ -66,6 +72,30 @@ struct CycleReminder {
     int periodDays = 3, ovulationDays = 3, hour = 20, minute = 0;
 };
 Bytes CycleReminderCmd(const CycleReminder& c);
+
+// The cycle itself; the watch works out the coming periods and fertile days from it.
+struct Cycle {
+    bool on = true;
+    int periodDays = 5, cycleDays = 28;
+    int year = 2026, month = 1, day = 1;  // first day of the last period
+};
+Bytes CycleCmd(const Cycle& c);
+
+struct Profile {
+    int heightCm = 175;
+    double weightKg = 75;
+    bool woman = false;
+    int year = 1990, month = 1, day = 1;  // birthday
+};
+int Age(const Profile& p, int year, int month, int day);
+Bytes UserInfoCmd(const Profile& p, uint32_t unixTime);
+Bytes HeartZonesCmd(int age);
+
+struct Goals {
+    int steps = 8000, kcal = 300, trainingMin = 30, stand = 8;
+};
+Bytes StepGoalCmd(const Goals& g);
+Bytes CalorieGoalCmd(const Goals& g);
 
 // The watch's answer says it took the setting.
 bool Accepted(const Bytes& command, const Bytes& reply);

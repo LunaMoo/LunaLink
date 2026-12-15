@@ -114,7 +114,7 @@ struct State {
     // the watch's measuring and alerts. LunaLink cannot read them from the watch, so it sends only the ones
     // changed here (set bits); the others stay as the watch (or realme Link) has them.
     struct Monitor {
-        enum : unsigned { kHr = 1, kSpo2 = 2, kStress = 4, kNoise = 8, kMove = 16, kWater = 32, kCycle = 64 };
+        enum : unsigned { kHr = 1, kSpo2 = 2, kStress = 4, kNoise = 8, kMove = 16, kWater = 32, kCycle = 64, kProfile = 128, kGoals = 256, kCycleData = 512 };
         unsigned set = 0;
         monitor::HeartRate hr;
         bool spo2 = true, spo2Alert = false;
@@ -123,6 +123,9 @@ struct State {
         monitor::Water water;
         monitor::Move move;
         monitor::CycleReminder cycle;
+        monitor::Cycle cycleData;
+        monitor::Profile profile;
+        monitor::Goals goals;
         int spo2Low = 85;
     } mon;
     // world clock (sent on every connection and when changed)
@@ -246,8 +249,23 @@ void LoadSettings() {
             auto& x = g.mon.move;
             x.on = j.value("on", false); x.from = j.value("from", 8); x.to = j.value("to", 21); x.quietAtNoon = j.value("quiet", true);
         }
+        if (auto j = m.value("profile", nlohmann::json()); j.is_object()) {
+            auto& x = g.mon.profile;
+            x.heightCm = j.value("cm", 175); x.weightKg = j.value("kg", 75.0); x.woman = j.value("woman", false);
+            x.year = j.value("y", 1990); x.month = j.value("m", 1); x.day = j.value("d", 1);
+        }
+        if (auto j = m.value("goals", nlohmann::json()); j.is_object()) {
+            auto& x = g.mon.goals;
+            x.steps = j.value("steps", 8000); x.kcal = j.value("kcal", 300); x.trainingMin = j.value("min", 30); x.stand = j.value("stand", 8);
+        }
+        if (auto j = m.value("cycleData", nlohmann::json()); j.is_object()) {
+            auto& x = g.mon.cycleData;
+            x.on = j.value("on", true); x.periodDays = j.value("period", 5); x.cycleDays = j.value("cycle", 28);
+            x.year = j.value("y", 2026); x.month = j.value("m", 1); x.day = j.value("d", 1);
+        }
         // the water and move switches had their frames swapped before 2026-12-15: ask again
         if (!m.contains("v")) g.mon.set &= ~unsigned(State::Monitor::kMove | State::Monitor::kWater);
+    }
     nlohmann::json aj = j.value("assistant", nlohmann::json::object());
     g.aiEdit = assistant::Config::FromJson(aj);
     if (!aj.contains("speechLanguage")) g.aiEdit.speechLanguage = platform::Language();
@@ -273,6 +291,9 @@ void SaveSettingsFile() {
                                      {"noise", {{"on", g.mon.noise.on}, {"alert", g.mon.noise.alert}, {"dB", g.mon.noise.dB}, {"from", g.mon.noise.from}, {"to", g.mon.noise.to}, {"days", g.mon.noise.days}, {"every", g.mon.noise.every}}},
                                      {"water", {{"on", g.mon.water.on}, {"from", g.mon.water.from}, {"to", g.mon.water.to}, {"days", g.mon.water.days}, {"every", g.mon.water.every}, {"quiet", g.mon.water.quiet}, {"quietFrom", g.mon.water.quietFrom}, {"quietTo", g.mon.water.quietTo}}},
                                      {"move", {{"on", g.mon.move.on}, {"from", g.mon.move.from}, {"to", g.mon.move.to}, {"quiet", g.mon.move.quietAtNoon}}},
+                                     {"profile", {{"cm", g.mon.profile.heightCm}, {"kg", g.mon.profile.weightKg}, {"woman", g.mon.profile.woman}, {"y", g.mon.profile.year}, {"m", g.mon.profile.month}, {"d", g.mon.profile.day}}},
+                                     {"goals", {{"steps", g.mon.goals.steps}, {"kcal", g.mon.goals.kcal}, {"min", g.mon.goals.trainingMin}, {"stand", g.mon.goals.stand}}},
+                                     {"cycleData", {{"on", g.mon.cycleData.on}, {"period", g.mon.cycleData.periodDays}, {"cycle", g.mon.cycleData.cycleDays}, {"y", g.mon.cycleData.year}, {"m", g.mon.cycleData.month}, {"d", g.mon.cycleData.day}}},
                                      {"cycle", {{"on", g.mon.cycle.on}, {"period", g.mon.cycle.periodDays}, {"ovulation", g.mon.cycle.ovulationDays}, {"h", g.mon.cycle.hour}, {"m", g.mon.cycle.minute}}}}}};
     nlohmann::json wc = nlohmann::json::array();
     for (auto& c : g.cities)
@@ -1251,6 +1272,17 @@ void ApplyMonitor(WatchSession& s, const decltype(g.mon)& m) {
     if (m.set & m.kMove) send("move reminder", monitor::MoveCmd(m.move));
     if (m.set & m.kWater) send("water reminder", monitor::WaterCmd(m.water));
     if (m.set & m.kCycle) send("cycle reminders", monitor::CycleReminderCmd(m.cycle));
+    if (m.set & m.kCycleData) send("cycle", monitor::CycleCmd(m.cycleData));
+    if (m.set & m.kProfile) {
+        std::time_t t = std::time(nullptr);
+        std::tm tm = *std::localtime(&t);
+        send("profile", monitor::UserInfoCmd(m.profile, uint32_t(t)));
+        send("heart rate zones", monitor::HeartZonesCmd(monitor::Age(m.profile, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday)));
+    }
+    if (m.set & m.kGoals) {
+        send("calorie and training goals", monitor::CalorieGoalCmd(m.goals));
+        send("step goal", monitor::StepGoalCmd(m.goals));
+    }
     Log("measuring settings sent");
 }
 
@@ -1271,6 +1303,88 @@ bool MonitorBox(const char* label, bool& value, unsigned bit) {
         g.mon.set |= bit;
     }
     return changed;
+}
+
+// A date as three numbers, with "Today".
+bool DateInput(const char* label, int& year, int& month, int& day) {
+    ImGui::PushID(label);
+    ImGui::TextUnformatted(label);
+    int v[3] = {day, month, year};
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.65f);
+    bool changed = ImGui::InputInt3("##date", v);
+    ImGui::SameLine();
+    if (ImGui::Button(T("Today"))) {
+        std::time_t t = std::time(nullptr);
+        std::tm tm = *std::localtime(&t);
+        v[0] = tm.tm_mday, v[1] = tm.tm_mon + 1, v[2] = tm.tm_year + 1900;
+        changed = true;
+    }
+    ImGui::PopID();
+    if (changed) {
+        year = std::clamp(v[2], 1900, 2100);
+        month = std::clamp(v[1], 1, 12);
+        day = std::clamp(v[0], 1, 31);
+    }
+    return changed;
+}
+
+// Sliders send when let go, switches at once.
+void SendWhenLetGo(bool changed, bool& pending) {
+    bool sliding = ImGui::IsAnyItemActive();
+    if (changed) pending = true;
+    if (pending && !sliding) {
+        pending = false;
+        SaveSettings();
+        PostMonitor();
+    }
+}
+
+void DrawProfile(bool connected) {
+    Hint(T("The watch works out calories, distance and heart rate zones from these."));
+    bool changed = false;
+    ImGui::BeginDisabled(!connected);
+    bool profile = g.mon.set & g.mon.kProfile;
+    if (ImGui::Checkbox(T("Send my profile to the watch"), &profile)) {
+        g.mon.set = profile ? g.mon.set | g.mon.kProfile : g.mon.set & ~unsigned(g.mon.kProfile);
+        changed = true;
+    }
+    if (profile) {
+        auto& p = g.mon.profile;
+        ImGui::Indent();
+        int woman = p.woman ? 1 : 0;
+        changed |= ImGui::RadioButton(T("Man"), &woman, 0);
+        ImGui::SameLine();
+        changed |= ImGui::RadioButton(T("Woman"), &woman, 1);
+        p.woman = woman == 1;
+        changed |= DateInput(T("Birthday"), p.year, p.month, p.day);
+        ImGui::SetNextItemWidth(-1);
+        changed |= ImGui::SliderInt("##cm", &p.heightCm, 100, 230, T("height %d cm"));
+        float kg = float(p.weightKg);
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::SliderFloat("##kg", &kg, 30, 250, T("weight %.1f kg"))) p.weightKg = kg, changed = true;
+        ImGui::Unindent();
+    }
+    bool goals = g.mon.set & g.mon.kGoals;
+    if (ImGui::Checkbox(T("Send my daily goals to the watch"), &goals)) {
+        g.mon.set = goals ? g.mon.set | g.mon.kGoals : g.mon.set & ~unsigned(g.mon.kGoals);
+        changed = true;
+    }
+    if (goals) {
+        auto& o = g.mon.goals;
+        ImGui::Indent();
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::SliderInt("##steps", &o.steps, 1000, 30000, T("%d steps"))) o.steps = o.steps / 500 * 500, changed = true;
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::SliderInt("##kcal", &o.kcal, 50, 1500, T("%d kcal"))) o.kcal = o.kcal / 10 * 10, changed = true;
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::SliderInt("##min", &o.trainingMin, 5, 180, T("training %d min"))) o.trainingMin = o.trainingMin / 5 * 5, changed = true;
+        ImGui::SetNextItemWidth(-1);
+        changed |= ImGui::SliderInt("##stand", &o.stand, 1, 16, T("stand up %d times"));
+        ImGui::Unindent();
+    }
+    ImGui::EndDisabled();
+    static bool pending = false;
+    SendWhenLetGo(changed, pending);
 }
 
 void DrawMonitor(bool connected) {
@@ -1385,7 +1499,16 @@ void DrawMonitor(bool connected) {
         changed |= ImGui::SliderInt("##hour", &c.hour, 0, 23, T("at %02d h"));
         ImGui::SetNextItemWidth(-1);
         changed |= ImGui::SliderInt("##minute", &c.minute, 0, 59, T("and %02d min"));
-        Hint(T("The cycle itself (its length, the last period) comes from realme Link for now."));
+        end();
+    }
+    changed |= MonitorBox(T("Cycle tracking"), g.mon.cycleData.on, g.mon.kCycleData);
+    if (section(g.mon.kCycleData, g.mon.cycleData.on, "cycleData")) {
+        auto& c = g.mon.cycleData;
+        ImGui::SetNextItemWidth(-1);
+        changed |= ImGui::SliderInt("##len", &c.periodDays, 1, 15, T("the period lasts %d day(s)"));
+        ImGui::SetNextItemWidth(-1);
+        changed |= ImGui::SliderInt("##cycle", &c.cycleDays, 15, 60, T("%d days between periods"));
+        changed |= DateInput(T("First day of the last period"), c.year, c.month, c.day);
         end();
     }
     ImGui::EndDisabled();
@@ -1407,6 +1530,7 @@ void DrawMonitor(bool connected) {
 // Rarely changed: below the charts, closed.
 void DrawHealthSettings(bool connected) {
     ImGui::Spacing();
+    if (Fold(T("You and your goals"))) DrawProfile(connected);
     if (Fold(T("Measuring on the watch"))) DrawMonitor(connected);
     if (platform::Mobile() && Fold("Health Connect")) {
         double t = ImGui::GetTime();

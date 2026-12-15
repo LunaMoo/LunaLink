@@ -705,6 +705,17 @@ static void TestMonitor() {
     CHECK(monitor::CycleReminderCmd({true, 3, 3, 20, 0}) == FromHex("03 42 03 03 14 00 03 03 03 AA AA"));
     CHECK(monitor::CycleReminderCmd({true, 1, 2, 19, 59}) == FromHex("03 42 01 02 13 3B 03 03 01 AA AA"));
     CHECK(monitor::CycleReminderCmd({false, 1, 2, 19, 59}) == FromHex("03 42 01 02 13 3B 03 03 01 55 55"));
+    // profile, goals and cycle: the layout of realme Link's frames, with made-up values
+    monitor::Profile pr{170, 70.5, true, 1990, 5, 20};
+    CHECK(monitor::UserInfoCmd(pr, 0x6B000000) == FromHex("03 10 AA 8A 1B 01 C6 07 05 14 00 00 00 6B 01"));
+    CHECK(monitor::Age(pr, 2026, 5, 19) == 35 && monitor::Age(pr, 2026, 5, 20) == 36);
+    // 220 - 36 = 184: 60 % 110, 70 % 128, 90 % 165, 50 % 92, 80 % 147
+    CHECK(monitor::HeartZonesCmd(36) == FromHex("03 24 6E 80 A5 B8 5C 6E 80 93 A5 14 01 01 00 00 17 3B"));
+    monitor::Goals go{12000, 450, 45, 12};
+    CHECK(monitor::StepGoalCmd(go) == FromHex("03 03 00 E0 2E 00 00 00 00 00 00 00 00 0C 01"));
+    CHECK(monitor::CalorieGoalCmd(go) == FromHex("03 43 C2 01 00 00 88 13 00 00 8C 0A 00 00 FA 00 0E 06 0C 00"));
+    CHECK(monitor::CycleCmd({true, 6, 29, 2026, 3, 2}) == FromHex("03 41 AA 06 1D EA 07 03 02 0E 05 05 01 55"));
+    CHECK(monitor::CycleCmd({false, 6, 29, 2026, 3, 2})[2] == 0x55);
     CHECK(monitor::Accepted(FromHex("03 45 55"), FromHex("03 45 00 00 00")));
     CHECK(!monitor::Accepted(FromHex("03 45 55"), FromHex("03 45 01 00 00")));
 }
