@@ -22,13 +22,14 @@ Bytes ReadActivitySwitches() { return {0x02, 0xEA}; }
 std::optional<ActivitySwitches> ParseActivitySwitches(const Bytes& r) {
     if (r.size() < 3 + kActivitySwitches || r[0] != 0x02 || r[1] != 0xEA) return std::nullopt;
     ActivitySwitches s{};
-    for (int i = 0; i < kActivitySwitches; ++i) s[i] = r[3 + i] == 0x55;
+    // AA on, 55 off, as the watch's other switches (read the other way round before 2026-12-15)
+    for (int i = 0; i < kActivitySwitches; ++i) s[i] = r[3 + i] == 0xAA;
     return s;
 }
 
 Bytes SetActivitySwitches(const ActivitySwitches& s) {
     Bytes b = {0x03, 0x49};
-    for (bool on : s) b.push_back(on ? 0x55 : 0xAA);
+    for (bool on : s) b.push_back(on ? 0xAA : 0x55);
     return b;
 }
 
@@ -157,6 +158,8 @@ Bytes Contacts(const std::vector<Contact>& list) {
     }
     return p;
 }
+
+Bytes QuickRepliesOn(bool on) { return {0x05, 0x07, uint8_t(on ? 0xAA : 0x55)}; }
 
 Bytes QuickReplies(int kind, const std::vector<std::string>& texts) {
     Bytes p = {uint8_t(kind), uint8_t(texts.size())};

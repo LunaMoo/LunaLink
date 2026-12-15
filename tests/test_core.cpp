@@ -672,15 +672,15 @@ static void TestWeather() {
 }
 
 static void TestMonitor() {
-    // realme Link's frames from the 2026-12-14 log
+    // realme Link's frames (logs of 2026-12-14 and 2026-12-15): AA on, 55 off
     monitor::HeartRate h;
-    h.monitoring = false; h.highAlert = true; h.lowAlert = true; h.high = 100; h.low = 40;
+    h.monitoring = true; h.highAlert = false; h.lowAlert = false; h.high = 100; h.low = 40;
     CHECK(monitor::HeartRateCmd(h) == FromHex("03 63 AA 01 55 55 64 28 00 00 17 3B"));
-    h.monitoring = true; h.highAlert = false; h.lowAlert = false; h.high = 140; h.low = 50;
+    h.monitoring = false; h.highAlert = true; h.lowAlert = true; h.high = 140; h.low = 50;
     CHECK(monitor::HeartRateCmd(h) == FromHex("03 63 55 01 AA AA 8C 32 00 00 17 3B"));
-    CHECK(monitor::Spo2(false, false, 85) == FromHex("03 44 AA 00 00 17 3B AA 55 01"));
-    CHECK(monitor::Stress(true) == FromHex("03 45 55 00 00 17 3B 00 00 00 00 00 00 00 00"));
-    CHECK(monitor::Noise(true) == FromHex("03 E5 55 09 00 12 00 AA 5A 00 3E 1E"));
+    CHECK(monitor::Spo2(false, true, 85) == FromHex("03 44 55 00 00 17 3B AA 55 01"));
+    CHECK(monitor::Stress(false) == FromHex("03 45 55 09 00 12 00 AA FE 0F 00 50 00 01 50"));
+    CHECK(monitor::Noise(false) == FromHex("03 E5 55 07 00 13 00 AA 54 00 FE 0F"));
     CHECK(monitor::Accepted(FromHex("03 45 55"), FromHex("03 45 00 00 00")));
     CHECK(!monitor::Accepted(FromHex("03 45 55"), FromHex("03 45 01 00 00")));
 }
@@ -690,8 +690,8 @@ static void TestExtras() {
     CHECK(extras::FindPhone(FromHex("07 02 00 0F 00")) == std::optional<bool>(true));
     CHECK(extras::FindPhone(FromHex("07 02 01 0F 00")) == std::optional<bool>(false));
     auto sw = extras::ParseActivitySwitches(FromHex("02 EA 00 AA 55 55 AA AA AA AA 55 55 00 00"));
-    CHECK(sw && !(*sw)[0] && (*sw)[1]);
-    (*sw)[1] = false;
+    CHECK(sw && (*sw)[0] && !(*sw)[1]);  // AA on: walking on, running off
+    (*sw)[1] = true;
     CHECK(extras::SetActivitySwitches(*sw) == FromHex("03 49 AA AA 55 AA AA AA AA 55 55"));
 
     // realme Link's world clock with four cities (ids are realme's own; LunaLink numbers them)
@@ -812,6 +812,19 @@ static void TestPgf() {
     std::vector<uint8_t> back;
     int w = 0, h = 0;
     CHECK(pgf::Decode(f, back, w, h) && w == 256 && h == 256 && back == img);
+}
+
+static void TestMonitorFrames() {
+    // realme Link, 2026-12-15, switching each on
+    CHECK(monitor::Spo2(true, true, 85) == Bytes({0x03, 0x44, 0xAA, 0x00, 0x00, 0x17, 0x3B, 0xAA, 0x55, 0x01}));
+    CHECK(monitor::Stress(true) == Bytes({0x03, 0x45, 0xAA, 0x09, 0x00, 0x12, 0x00, 0xAA, 0xFE, 0x0F, 0x00, 0x50, 0x00, 0x01, 0x50}));
+    CHECK(monitor::Noise(true) == Bytes({0x03, 0xE5, 0xAA, 0x07, 0x00, 0x13, 0x00, 0xAA, 0x54, 0x00, 0xFE, 0x0F}));
+    monitor::HeartRate hr;
+    hr.monitoring = hr.highAlert = hr.lowAlert = true;
+    hr.high = 140;
+    hr.low = 50;
+    CHECK(monitor::HeartRateCmd(hr) == Bytes({0x03, 0x63, 0xAA, 0x01, 0xAA, 0xAA, 0x8C, 0x32, 0x00, 0x00, 0x17, 0x3B}));
+    CHECK(extras::QuickRepliesOn(true) == Bytes({0x05, 0x07, 0xAA}));
 }
 
 static void TestMonitorAccepted() {
@@ -988,6 +1001,7 @@ int main(int argc, char** argv) {
         {"TestApps", TestApps},
         {"TestMusicControl", TestMusicControl},
         {"TestMonitorAccepted", TestMonitorAccepted},
+        {"TestMonitorFrames", TestMonitorFrames},
         {"TestMiniApp", TestMiniApp},
     };
     for (auto& t : tests) {

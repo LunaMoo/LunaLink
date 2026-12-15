@@ -417,6 +417,7 @@ void PostSync() {
         try {
             if (!g.contacts.empty()) s.Request(extras::kCmdContacts, extras::Contacts(g.contacts));
             if (g.repliesSet) {
+                s.RequestV2(extras::QuickRepliesOn(true));
                 s.Request(extras::kCmdQuickReplies, extras::QuickReplies(0, g.replies[0]));
                 s.Request(extras::kCmdQuickReplies, extras::QuickReplies(1, g.replies[1]));
             }

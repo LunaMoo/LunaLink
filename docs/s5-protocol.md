@@ -209,3 +209,20 @@ the store's packages are not aligned; both read the same.
 `gx` stops at the bundle; the outer `.app` with `icon.bin` (108 × 108 RAW picture, big-endian RGB565 then
 4-bit alpha) is made by `tools/make-app.py`. LunaLink installs the result (Watch > Apps on the watch).
 Example: `watch-apps/hello`.
+
+## Measuring switches (corrected 2026-12-15)
+
+AA is on and 55 off in all of them, as in the watch's other switches; LunaLink read them the other way round
+before. realme Link's frames when switching each on (log 2026-12-15):
+
+| what | frame |
+|---|---|
+| heart rate all day, high and low alerts at 140 / 50 | `03 63 AA 01 AA AA 8C 32 00 00 17 3B` |
+| SpO2 all day, low alert at 85 % | `03 44 AA 00 00 17 3B AA 55 01` |
+| stress (SET_PRESSURE) | `03 45 AA 09 00 12 00 AA FE 0F 00 50 00 01 50` |
+| noise (SET_V3_NOISE; answered `03 E5 01`) | `03 E5 AA 07 00 13 00 AA 54 00 FE 0F` |
+| walk reminder | `03 60 01 08 00 15 00 FF 0F 00 01 0C 00 0E 00` (08:00-21:00, quiet 12:00-14:00) |
+| quick replies to calls on | `05 07 AA` |
+
+`02 B6` (GET_ALL_HEALTH_SWITCH_STATE) answered the same bytes in every log, before and after changes, so it does
+not tell the switches' state. Workout auto-detection (`02 EA` / `03 49`) is AA on as well.

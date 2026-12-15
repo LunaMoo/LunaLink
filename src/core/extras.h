@@ -62,6 +62,8 @@ Bytes Contacts(const std::vector<Contact>& list);
 // Quick replies, v3 0x0FFF: kind (0 messages, 1 calls) | count | per reply: id u16 | length | text[68].
 // The watch answers 01.
 constexpr uint16_t kCmdQuickReplies = 0x0FFF;
+// 05 07 AA / 55: quick replies to calls on / off (realme Link sends it with the replies, 2026-12-15).
+Bytes QuickRepliesOn(bool on);
 Bytes QuickReplies(int kind, const std::vector<std::string>& texts);
 
 // Event reminders, v3 0x36 (244 bytes): 00 | 1 add, 2 delete | 01 | id | 00 00 00 | year u16 | month | day |

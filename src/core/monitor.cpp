@@ -5,7 +5,9 @@
 namespace ll::monitor {
 
 namespace {
-uint8_t OnOff(bool on) { return on ? 0x55 : 0xAA; }
+// AA on, 55 off, as the watch's other switches (realme Link switching each on, log 2026-12-15; read the other
+// way round before, which switched off whatever LunaLink showed on)
+uint8_t OnOff(bool on) { return on ? 0xAA : 0x55; }
 }  // namespace
 
 Bytes HeartRateCmd(const HeartRate& h) {
@@ -17,14 +19,14 @@ Bytes Spo2(bool on, bool lowAlert, int lowValue) {
     return {0x03, 0x44, OnOff(on), 0x00, 0x00, 0x17, 0x3B, OnOff(lowAlert), uint8_t(std::clamp(lowValue, 70, 99)), 0x01};
 }
 
+// realme Link's own frames when its switches are flipped (log 2026-12-15, SET_PRESSURE / SET_V3_NOISE); only the
+// third byte changes. The rest (a 09:00-18:00 and a 07:00-19:00 window, AA, FE 0F, 50 / 54) is copied as it is.
 Bytes Stress(bool on) {
-    Bytes b = {0x03, 0x45, OnOff(on), 0x00, 0x00, 0x17, 0x3B};
-    b.resize(2 + 13, 0);
-    return b;
+    return {0x03, 0x45, OnOff(on), 0x09, 0x00, 0x12, 0x00, 0xAA, 0xFE, 0x0F, 0x00, 0x50, 0x00, 0x01, 0x50};
 }
 
 Bytes Noise(bool on) {
-    return {0x03, 0xE5, OnOff(on), 0x09, 0x00, 0x12, 0x00, 0xAA, 0x5A, 0x00, 0x3E, 0x1E};
+    return {0x03, 0xE5, OnOff(on), 0x07, 0x00, 0x13, 0x00, 0xAA, 0x54, 0x00, 0xFE, 0x0F};
 }
 
 bool Accepted(const Bytes& command, const Bytes& reply) {
