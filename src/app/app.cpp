@@ -111,9 +111,11 @@ struct State {
     assistant::Config aiEdit;  // the Assistant tab edits a copy; Save applies it
     std::string weatherCity;   // empty: no weather (unless weatherHere)
     bool weatherHere = false;  // weather for where the phone is
-    // the watch's measuring and alerts; set from LunaLink only once "managed" is on
+    // the watch's measuring and alerts. LunaLink cannot read them from the watch, so it sends only the ones
+    // changed here (set bits); the others stay as the watch (or realme Link) has them.
     struct Monitor {
-        bool managed = false;
+        enum : unsigned { kHr = 1, kSpo2 = 2, kStress = 4, kNoise = 8 };
+        unsigned set = 0;
         monitor::HeartRate hr;
         bool spo2 = true, spo2Alert = false, stress = true, noise = true;
         int spo2Low = 85;
@@ -195,7 +197,9 @@ void LoadSettings() {
         }
     }
     if (auto m = j.value("monitor", nlohmann::json()); m.is_object()) {
-        g.mon.managed = m.value("managed", false);
+        // before 2026-12-15 "managed" sent every setting on each connection, switching off what LunaLink
+        // showed off: keep only heart rate (its frame is realme Link's own) from those
+        g.mon.set = m.contains("set") ? m.value("set", 0u) : (m.value("managed", false) ? unsigned(State::Monitor::kHr) : 0u);
         g.mon.hr.monitoring = m.value("hr", true);
         g.mon.hr.highAlert = m.value("hrHighAlert", false);
         g.mon.hr.lowAlert = m.value("hrLowAlert", false);
@@ -223,7 +227,7 @@ void SaveSettings() {
 void SaveSettingsFile() {
     nlohmann::json j = {{"watch", g.lastAddress}, {"watchName", g.lastName}, {"assistant", g.aiEdit.ToJson()},
                         {"healthConnect", g.healthConnect.load()}, {"weatherCity", g.weatherCity}, {"weatherHere", g.weatherHere}, {"forwardNotifications", g.forwardNotifications}, {"musicControl", g.musicControl}, {"watchApps", g.watchAppsOn}, {"googleMapsKey", g.googleMapsKey},
-                        {"monitor", {{"managed", g.mon.managed}, {"hr", g.mon.hr.monitoring},
+                        {"monitor", {{"set", g.mon.set}, {"hr", g.mon.hr.monitoring},
                                      {"hrHighAlert", g.mon.hr.highAlert}, {"hrLowAlert", g.mon.hr.lowAlert},
                                      {"hrHigh", g.mon.hr.high}, {"hrLow", g.mon.hr.low}, {"spo2", g.mon.spo2},
                                      {"spo2Alert", g.mon.spo2Alert}, {"spo2Low", g.mon.spo2Low},
@@ -408,7 +412,7 @@ void PostSync() {
         } catch (const std::exception& e) {
             Log(std::string("time: ") + e.what());
         }
-        if (g.mon.managed) ApplyMonitor(s, g.mon);
+        if (g.mon.set) ApplyMonitor(s, g.mon);
         SendMusicControl(s, g.musicControl);
         try {
             if (!g.contacts.empty()) s.Request(extras::kCmdContacts, extras::Contacts(g.contacts));
@@ -1196,10 +1200,11 @@ void ApplyMonitor(WatchSession& s, const decltype(g.mon)& m) {
         }
         if (!monitor::Accepted(cmd, r)) Log(what + ": the watch refused (" + Hex(r, 4) + ")");
     };
-    send("heart rate settings", monitor::HeartRateCmd(m.hr));
-    send("SpO2 settings", monitor::Spo2(m.spo2, m.spo2Alert, m.spo2Low));
-    send("stress settings", monitor::Stress(m.stress));
-    send("noise settings", monitor::Noise(m.noise));
+    // only what was changed in LunaLink: the rest stays as the watch has it
+    if (m.set & m.kHr) send("heart rate settings", monitor::HeartRateCmd(m.hr));
+    if (m.set & m.kSpo2) send("SpO2 settings", monitor::Spo2(m.spo2, m.spo2Alert, m.spo2Low));
+    if (m.set & m.kStress) send("stress settings", monitor::Stress(m.stress));
+    if (m.set & m.kNoise) send("noise settings", monitor::Noise(m.noise));
     Log("measuring settings sent");
 }
 
@@ -1208,42 +1213,55 @@ void PostMonitor() {
     g.session->Post(T("Measuring settings"), [m](WatchSession& s) { ApplyMonitor(s, m); });
 }
 
+// A switch for one watch setting: shown with a dot until it is changed here (LunaLink cannot read the watch's own).
+bool MonitorBox(const char* label, bool& value, unsigned bit) {
+    bool known = g.mon.set & bit;
+    if (!known) ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, true);
+    bool v = known ? value : false;
+    bool changed = ImGui::Checkbox(label, &v);
+    if (!known) ImGui::PopItemFlag();
+    if (changed) {
+        value = known ? v : true;  // the first tap on the dot switches it on
+        g.mon.set |= bit;
+    }
+    return changed;
+}
+
 void DrawMonitor(bool connected) {
-    if (!g.mon.managed) {
-        ImGui::TextWrapped("%s", T("Heart rate, SpO2, stress and noise measuring and their alerts, as in realme Link. Until you change them here, the watch keeps its own settings."));
-        ImGui::BeginDisabled(!connected);
-        if (WideButton(T("Set them from LunaLink"))) {
-            g.mon.managed = true;
-            SaveSettings();
-            PostMonitor();
-        }
-        ImGui::EndDisabled();
-        return;
-    }
+    Hint(T("A switch showing a dot is left as the watch has it (LunaLink cannot read it). Once changed here, LunaLink sends it on every connection."));
     bool changed = false;
+    bool hr = g.mon.set & g.mon.kHr, spo2 = g.mon.set & g.mon.kSpo2;
     ImGui::BeginDisabled(!connected);
-    changed |= ImGui::Checkbox(T("Monitor heart rate all day"), &g.mon.hr.monitoring);
-    changed |= ImGui::Checkbox(T("Alert on a high heart rate"), &g.mon.hr.highAlert);
-    if (g.mon.hr.highAlert) {
-        ImGui::SetNextItemWidth(-1);
-        changed |= ImGui::SliderInt("##high", &g.mon.hr.high, 100, 200, T("above %d bpm"));
+    changed |= MonitorBox(T("Monitor heart rate all day"), g.mon.hr.monitoring, g.mon.kHr);
+    if (hr) {
+        changed |= ImGui::Checkbox(T("Alert on a high heart rate"), &g.mon.hr.highAlert);
+        if (g.mon.hr.highAlert) {
+            ImGui::SetNextItemWidth(-1);
+            changed |= ImGui::SliderInt("##high", &g.mon.hr.high, 100, 200, T("above %d bpm"));
+        }
+        changed |= ImGui::Checkbox(T("Alert on a low heart rate"), &g.mon.hr.lowAlert);
+        if (g.mon.hr.lowAlert) {
+            ImGui::SetNextItemWidth(-1);
+            changed |= ImGui::SliderInt("##low", &g.mon.hr.low, 30, 70, T("below %d bpm"));
+        }
     }
-    changed |= ImGui::Checkbox(T("Alert on a low heart rate"), &g.mon.hr.lowAlert);
-    if (g.mon.hr.lowAlert) {
-        ImGui::SetNextItemWidth(-1);
-        changed |= ImGui::SliderInt("##low", &g.mon.hr.low, 30, 70, T("below %d bpm"));
-    }
-    changed |= ImGui::Checkbox(T("Measure SpO2 all day"), &g.mon.spo2);
-    if (g.mon.spo2) {
+    changed |= MonitorBox(T("Measure SpO2 all day"), g.mon.spo2, g.mon.kSpo2);
+    if (spo2 && g.mon.spo2) {
         changed |= ImGui::Checkbox(T("Alert on low SpO2"), &g.mon.spo2Alert);
         if (g.mon.spo2Alert) {
             ImGui::SetNextItemWidth(-1);
             changed |= ImGui::SliderInt("##spo2", &g.mon.spo2Low, 80, 95, T("below %d %%"));
         }
     }
-    changed |= ImGui::Checkbox(T("Measure stress all day"), &g.mon.stress);
-    changed |= ImGui::Checkbox(T("Measure noise"), &g.mon.noise);
+    changed |= MonitorBox(T("Measure stress all day"), g.mon.stress, g.mon.kStress);
+    changed |= MonitorBox(T("Measure noise"), g.mon.noise, g.mon.kNoise);
     ImGui::EndDisabled();
+    if (g.mon.set & (g.mon.kSpo2 | g.mon.kStress | g.mon.kNoise))
+        Hint(T("Switching SpO2, stress and noise on is not confirmed yet (realme Link was only seen switching them off). If the watch still does not measure them, switch them on in realme Link once and send its log."));
+    if (g.mon.set && ImGui::SmallButton(T("Leave all to the watch"))) {
+        g.mon.set = 0;
+        SaveSettings();
+    }
     // sliders send when let go, switches at once
     bool sliding = ImGui::IsAnyItemActive() && ImGui::IsMouseDown(0);
     static bool pending = false;
